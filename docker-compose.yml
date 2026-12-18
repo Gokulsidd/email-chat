@@ -1,0 +1,134 @@
+name: vespa-poc
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: vespa-poc-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-vespa_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-vespa_password}
+      POSTGRES_DB: ${POSTGRES_DB:-vespa_poc}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-vespa_user} -d ${POSTGRES_DB:-vespa_poc}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - vespa_poc_net
+
+  vespa:
+    image: vespaengine/vespa
+    container_name: vespa-poc-vespa
+    hostname: vespa
+    restart: unless-stopped
+    ports:
+      - "${VESPA_HTTP_PORT:-8080}:8080"
+      - "${VESPA_CONFIG_PORT:-19071}:19071"
+    volumes:
+      - vespa_data:/opt/vespa/var
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:19071/state/v1/health | grep -q '\"code\" : \"up\"' || curl -fsS http://127.0.0.1:19071/state/v1/health | grep -q '\"code\":\"up\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    networks:
+      - vespa_poc_net
+
+  vespa-init:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vespa-poc-vespa-init
+    restart: "no"
+    command: ["python", "/vespa/deploy.py"]
+    environment:
+      VESPA_APP_DIR: /vespa/app
+      VESPA_CONFIG_URL: http://vespa:19071
+      VESPA_URL: http://vespa:8080
+      VESPA_DEPLOY_TIMEOUT: "300"
+    volumes:
+      - ./vespa:/vespa:ro
+    depends_on:
+      vespa:
+        condition: service_healthy
+    networks:
+      - vespa_poc_net
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vespa-poc-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      VESPA_URL: http://vespa:8080
+      VESPA_CONFIG_URL: http://vespa:19071
+      ENRON_CSV_PATH: /data/enron/emails.csv
+      FASTEMBED_CACHE_PATH: /app/.cache/fastembed
+    volumes:
+      - enron_data:/data/enron
+      - model_cache:/app/.cache
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      vespa-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - vespa_poc_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: /api/backend
+        INTERNAL_API_URL: http://api:8000
+    container_name: vespa-poc-frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://api:8000
+    ports:
+      - "${FRONTEND_HOST_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - vespa_poc_net
+
+volumes:
+  postgres_data:
+  vespa_data:
+  enron_data:
+  model_cache:
+
+networks:
+  vespa_poc_net:
+    driver: bridge

@@ -1,0 +1,84 @@
+schema doc {
+    document doc {
+        field id type string {
+            indexing: summary | attribute
+        }
+
+        field title type string {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field content type string {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field source type string {
+            indexing: attribute | summary
+        }
+
+        field metadata_json type string {
+            indexing: summary
+        }
+
+        field created_at type long {
+            indexing: attribute | summary
+        }
+
+        field updated_at type long {
+            indexing: attribute | summary
+        }
+
+        field embed_text type string {
+        }
+    }
+
+    field embedding type tensor<bfloat16>(x[768]) {
+        indexing: input embed_text | embed bge_base | attribute | index
+        attribute {
+            distance-metric: prenormalized-angular
+        }
+        index {
+            hnsw {
+                max-links-per-node: 16
+                neighbors-to-explore-at-insert: 200
+            }
+        }
+    }
+
+    fieldset default {
+        fields: title, content
+    }
+
+    rank-profile bm25 inherits default {
+        first-phase {
+            expression: 2.0 * bm25(title) + bm25(content)
+        }
+    }
+
+    rank-profile semantic {
+        inputs {
+            query(q_emb) tensor<float>(x[768])
+        }
+        first-phase {
+            expression: closeness(field, embedding)
+        }
+    }
+
+    rank-profile hybrid inherits bm25 {
+        inputs {
+            query(q_emb) tensor<float>(x[768])
+        }
+        function lexical_score() {
+            expression: 2.0 * bm25(title) + bm25(content)
+        }
+        first-phase {
+            expression: closeness(field, embedding) + 0.1 * lexical_score()
+        }
+        global-phase {
+            rerank-count: 100
+            expression: reciprocal_rank_fusion(closeness(field, embedding), lexical_score())
+        }
+    }
+}

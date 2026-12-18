@@ -1,0 +1,125 @@
+schema email {
+    document email {
+        field id type string {
+            indexing: summary | attribute
+        }
+
+        field source_system type string {
+            indexing: summary | attribute
+        }
+
+        field source_file type string {
+            indexing: summary | attribute
+            attribute: paged
+        }
+
+        field message_id type string {
+            indexing: summary | attribute
+            attribute: paged
+        }
+
+        field mailbox type string {
+            indexing: summary | attribute
+            attribute: paged
+        }
+
+        field folder type string {
+            indexing: summary | attribute
+            attribute: paged
+        }
+
+        field sender type string {
+            indexing: summary | attribute
+        }
+
+        field recipients type array<string> {
+            indexing: summary | attribute
+            attribute: paged
+        }
+
+        field subject type string {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field body type string {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field has_attachments type bool {
+            indexing: summary | attribute
+        }
+
+        field attachment_names type array<string> {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field attachment_text type string {
+            indexing: index | summary
+            index: enable-bm25
+        }
+
+        field sent_at type long {
+            indexing: summary | attribute
+        }
+
+        field embed_text type string {
+        }
+    }
+
+    field embedding type tensor<bfloat16>(x[768]) {
+        indexing: input embed_text | embed bge_base | attribute | index
+        attribute {
+            distance-metric: prenormalized-angular
+        }
+        index {
+            hnsw {
+                max-links-per-node: 16
+                neighbors-to-explore-at-insert: 200
+            }
+        }
+    }
+
+    fieldset default {
+        fields: subject, body, attachment_names, attachment_text
+    }
+
+    rank-profile bm25 inherits default {
+        first-phase {
+            expression: 2.5 * bm25(subject) + bm25(body) + 2.0 * bm25(attachment_names) + bm25(attachment_text)
+        }
+    }
+
+    rank-profile recency_bm25 inherits bm25 {
+        first-phase {
+            expression: 2.5 * bm25(subject) + bm25(body) + 2.0 * bm25(attachment_names) + bm25(attachment_text) + 0.00000001 * attribute(sent_at)
+        }
+    }
+
+    rank-profile semantic {
+        inputs {
+            query(q_emb) tensor<float>(x[768])
+        }
+        first-phase {
+            expression: closeness(field, embedding)
+        }
+    }
+
+    rank-profile hybrid inherits bm25 {
+        inputs {
+            query(q_emb) tensor<float>(x[768])
+        }
+        function lexical_score() {
+            expression: 2.5 * bm25(subject) + bm25(body) + 2.0 * bm25(attachment_names) + bm25(attachment_text)
+        }
+        first-phase {
+            expression: closeness(field, embedding) + 0.1 * lexical_score()
+        }
+        global-phase {
+            rerank-count: 100
+            expression: reciprocal_rank_fusion(closeness(field, embedding), lexical_score())
+        }
+    }
+}

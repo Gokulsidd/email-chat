@@ -1,0 +1,5 @@
+<validation-overrides>
+    <allow until='2026-12-31'>field-type-change</allow>
+    <allow until='2026-12-31'>indexing-change</allow>
+    <allow until='2026-12-31'>paged-setting-removal</allow>
+</validation-overrides>

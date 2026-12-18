@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+docker-compose.override.yml
+
+# Frontend build artifacts & dependencies
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/*.tsbuildinfo
+
+# Datasets, Archives, Backups & Logs
+enron email dataset/
+*.csv
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.dump
+*.sql
+*.log
+backups/
+
+# OS & Editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

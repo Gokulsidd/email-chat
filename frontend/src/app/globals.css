@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-rail: var(--rail);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-hover: var(--surface-hover);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --font-sans: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+[data-theme="dark"] {
+  --background: #0b0c0e;
+  --foreground: #eceef2;
+  --rail: #101215;
+  --surface: #14161a;
+  --surface-elevated: #1a1d23;
+  --surface-hover: #21252d;
+  --border: #22262e;
+  --border-strong: #343945;
+  --muted: #1b1e24;
+  --muted-foreground: #7a8291;
+  --secondary-foreground: #b4bac6;
+  --accent: #e5e8ee;
+  --accent-foreground: #0b0c0e;
+  --accent-gradient: linear-gradient(90deg, #9ca3af 0%, #e5e8ee 100%);
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --background: #ffffff;
+  --foreground: #111318;
+  --rail: #f7f8fa;
+  --surface: #fafafa;
+  --surface-elevated: #f3f4f6;
+  --surface-hover: #eaecef;
+  --border: #e5e7eb;
+  --border-strong: #cfd4dc;
+  --muted: #f3f4f6;
+  --muted-foreground: #6b7280;
+  --secondary-foreground: #4b5563;
+  --accent: #111318;
+  --accent-foreground: #ffffff;
+  --accent-gradient: linear-gradient(90deg, #4b5563 0%, #111318 100%);
+  color-scheme: light;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 9999px;
+}
+
+/* Monochrome bar fill used by Explorer score bars & Sync progress bar */
+.gemini-spark {
+  background: var(--accent-gradient);
+}
+
+@keyframes shimmerPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.75;
+  }
+}
+
+.animate-shimmer {
+  animation: shimmerPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-enter {
+  animation: fadeSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sheetSlideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.animate-sheet-in {
+  animation: sheetSlideIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
