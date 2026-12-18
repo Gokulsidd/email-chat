@@ -1,6 +1,27 @@
-# Production-Style Server Deployment Guide (`vespa-poc`)
+# Production-Style Server Deployment Guide (`vespa-poc` / `email-chat`)
 
+> **Repository**: https://github.com/Gokulsidd/email-chat.git · **Release Tag**: `v0.8.4` (see [`VERSIONS.md`](./VERSIONS.md))
+>
 > **Goal**: Deploy this **exact** Enterprise Hybrid Search & Agentic AI RAG stack (**PostgreSQL 16 + Vespa 8 (`768d bfloat16` HNSW) + FastAPI LangGraph + FastEmbed ONNX (`bge-base-en-v1.5` & `bge-reranker-base`) + Ollama/API LLM + Next.js 15 Antigravity UI with live SSE streaming**) onto a **Linux company dev server** (or Windows/macOS/Cloud VM) and **share one direct URL** with your team.
+
+---
+
+## Quick 10-Step Deployment Checklist
+
+Follow these steps in exact order on your Linux dev server:
+
+| Step | Action | Where to Run | Section |
+| :---: | :--- | :--- | :---: |
+| **1** | Install Docker Engine + Compose v2, set `vm.max_map_count=262144` (+ NVIDIA toolkit if GPU) | Linux Server | [Step 2.1](#step-21--install-docker--apply-linux-kernel-tuning) |
+| **2** | `git clone https://github.com/Gokulsidd/email-chat.git /opt/vespa-poc` | Linux Server | [Step 2.2](#step-22--clone-the-repository-to-the-server) |
+| **3** | `cp .env.example .env`, set strong `POSTGRES_PASSWORD` & pick your LLM provider | Linux Server | [Step 2.3](#step-23--configure-env) |
+| **4** | Create `docker-compose.override.yml` (locks DB/Vespa/API to localhost + adds Ollama if local) | Linux Server | [Step 2.4](#step-24--configure-docker-composeoverrideyml-ports--optional-ollama) |
+| **5** | Launch all containers: `docker compose up -d --build --wait` | Linux Server | [Step 2.5](#step-25--build--launch-the-stack) |
+| **6** | Pull LLM (`ollama pull qwen2.5:7b`) OR copy local `.ollama/models` if server is restricted | Linux Server | [Step 2.5](#step-25--build--launch-the-stack) / [2.7](#step-27--heavy-assets-cheat-sheet-ollama-models-onnx-weights--raw-sources) |
+| **7** | Restore your `pg_dump` (all 73k emails + XecTec docs) OR stage raw `emails.csv` (`1.33 GB`) | Laptop → Server | [Step 2.6](#step-26--load-data-onto-the-dev-server) |
+| **8** | Start PostgreSQL → Vespa `768d bfloat16` sync via `/sync` UI or `POST /api/v1/sync/start` | Browser / Server | [Step 2.6](#step-26--load-data-onto-the-dev-server) |
+| **9** | Expose & share URL: LAN `:3000`, Nginx HTTPS (`proxy_buffering off`), Caddy, or Tunnel | Linux Server | [Section 3](#3-share-the-deployed-url-directly-inside-your-company) |
+| **10** | Run the 6-command health, SSE streaming, Hardware (`5/5`), and 12-case Eval verification | Linux Server | [Section 5](#5-post-deployment-verification-checklist) |
 
 ---
 
@@ -90,7 +111,7 @@ sudo systemctl restart docker
 
 ---
 
-### Step 2.2 — Transfer the Project to the Server
+### Step 2.2 — Clone the Repository to the Server
 
 Create a clean deployment folder (e.g. `/opt/vespa-poc`):
 
@@ -99,11 +120,15 @@ sudo mkdir -p /opt/vespa-poc
 sudo chown -R "$USER:$USER" /opt/vespa-poc
 ```
 
-#### Option A — Git Clone (Best for CI / easy updates)
+#### Option A — Git Clone (Recommended — Easy Updates)
 ```bash
-git clone <YOUR_COMPANY_GIT_REPO_URL> /opt/vespa-poc
+git clone https://github.com/Gokulsidd/email-chat.git /opt/vespa-poc
 cd /opt/vespa-poc
+
+# Optional: pin to the verified release tag
+# git checkout v0.8.4
 ```
+*(If the repo is private on GitHub, either authenticate via SSH `git@github.com:Gokulsidd/email-chat.git` or use a GitHub Personal Access Token when prompted.)*
 
 #### Option B — Copy Directly from Your Windows Machine (`tar` + `scp`)
 Do **not** transfer `node_modules`, `.next`, `.env`, or the raw Enron CSV (you can copy the CSV or Postgres dump separately in Step 2.6):
@@ -617,7 +642,7 @@ curl -fsS -X POST "http://127.0.0.1:3000/api/backend/api/v1/rag/eval?use_reranke
 All persistent state lives in named Docker volumes (`postgres_data`, `vespa_data`, `enron_data`, `model_cache`, `ollama_models`). Updating code never wipes data:
 ```bash
 cd /opt/vespa-poc
-git pull
+git pull origin main
 docker compose up -d --build --wait api frontend
 ```
 *(Never run `docker compose down -v` in dev/staging — the `-v` flag deletes volumes!)*
