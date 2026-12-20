@@ -22,7 +22,9 @@ request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 SECRET_REDACT_RE = re.compile(
     r"(?i)((?:api[_-]?key|password|secret|authorization|bearer|token|[?&]key)\s*[:=]\s*['\"]?)([^\s,'\"&}]+)"
 )
-RAW_KEY_RE = re.compile(r"\b(?:AQ\.[A-Za-z0-9._-]{16,}|AIza[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b")
+RAW_KEY_RE = re.compile(
+    r"\b(?:AQ\.[A-Za-z0-9._-]{16,}|AIza[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9_-]{20,})\b"
+)
 
 
 def _redact(text: str) -> str:

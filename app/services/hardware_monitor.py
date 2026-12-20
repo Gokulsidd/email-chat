@@ -486,8 +486,25 @@ async def _collect_vespa_metrics(client: httpx.AsyncClient) -> dict[str, Any]:
 
 
 async def _collect_ollama_metrics(client: httpx.AsyncClient) -> dict[str, Any]:
-    """Query host Ollama /api/ps (VRAM vs RAM split) and /api/tags (disk footprint)."""
+    """Query host Ollama /api/ps & /api/tags, or report Cloud API mode cleanly when using Groq/OpenAI/Gemini."""
     settings = get_settings()
+    provider, active_model, active_base_url, _ = settings.resolve_llm_target()
+
+    if provider in ("groq", "openai", "gemini") and not (settings.ollama_base_url or "").strip():
+        return {
+            "status": "ok",
+            "base_url": active_base_url or f"cloud://{provider}",
+            "configured_model": f"{provider} · {active_model} (cloud API, 0 local VRAM)",
+            "latency_ms": 0.0,
+            "total_vram_bytes": 0,
+            "total_ram_offload_bytes": 0,
+            "total_loaded_bytes": 0,
+            "gpu_offload_pct": 0.0,
+            "total_disk_models_bytes": 0,
+            "loaded_models": [],
+            "installed_models": [],
+        }
+
     base_url = (settings.ollama_base_url or "http://host.docker.internal:11434").rstrip("/")
     started = time.perf_counter()
 

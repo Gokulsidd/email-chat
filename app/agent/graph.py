@@ -63,30 +63,31 @@ def _build_prior_context_block(req: RagChatRequest) -> str:
 def _create_chat_model() -> tuple[Any, str, str] | None:
     """Instantiate a LangChain tool-calling chat model matching .env provider settings."""
     settings = get_settings()
-    pref = settings.rag_llm_provider.lower()
+    provider, model_name, base_url, api_key = settings.resolve_llm_target()
 
-    if pref in ("auto", "ollama") and settings.ollama_base_url:
+    if provider == "ollama" and base_url:
         from langchain_ollama import ChatOllama
 
         llm = ChatOllama(
-            model=settings.ollama_model,
-            base_url=settings.ollama_base_url.rstrip("/"),
+            model=model_name,
+            base_url=base_url,
             temperature=0.2,
             num_ctx=settings.ollama_num_ctx,
         )
-        return llm, "ollama", settings.ollama_model
+        return llm, "ollama", model_name
 
-    if pref in ("auto", "openai") and settings.openai_api_key:
+    if provider in ("groq", "openai") and api_key:
         from langchain_openai import ChatOpenAI
 
         llm = ChatOpenAI(
-            model=settings.openai_model,
-            api_key=settings.openai_api_key,
-            base_url=settings.openai_base_url,
+            model=model_name,
+            api_key=api_key,
+            base_url=base_url,
             temperature=0.2,
-            timeout=45.0,
+            timeout=60.0,
+            max_retries=2,
         )
-        return llm, "openai", settings.openai_model
+        return llm, provider, model_name
 
     return None
 

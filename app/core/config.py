@@ -43,15 +43,74 @@ class Settings(BaseSettings):
     laserfiche_api_key: str | None = None
 
     # Agentic RAG LLM providers (optional — falls back to grounded extractive synthesis if unset)
-    rag_llm_provider: str = "auto"  # auto | gemini | openai | ollama | extractive
+    rag_llm_provider: str = "auto"  # auto | groq | openai | ollama | gemini | extractive
+    groq_api_key: str | None = None
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "openai/gpt-oss-120b"
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
     openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = "gpt-4o-mini"
     ollama_base_url: str | None = None
-    ollama_model: str = "llama3.2"
+    ollama_model: str = "qwen2.5:7b"
     ollama_num_ctx: int = 6144
+
+    def resolve_llm_target(self) -> tuple[str, str, str, str | None]:
+        """Return (provider, model, base_url, api_key) with automatic Groq gsk_ routing."""
+        pref = (self.rag_llm_provider or "auto").strip().lower()
+        groq_key = (self.groq_api_key or "").strip()
+        openai_key = (self.openai_api_key or "").strip()
+        gemini_key = (self.gemini_api_key or "").strip()
+        ollama_url = (self.ollama_base_url or "").strip()
+
+        def _groq_tuple() -> tuple[str, str, str, str] | None:
+            if groq_key:
+                return ("groq", self.groq_model, self.groq_base_url.rstrip("/"), groq_key)
+            if openai_key.startswith("gsk_"):
+                base = self.openai_base_url.rstrip("/")
+                if not base or "api.openai.com" in base:
+                    base = self.groq_base_url.rstrip("/")
+                return ("groq", self.openai_model or self.groq_model, base, openai_key)
+            return None
+
+        if pref == "extractive":
+            return ("extractive", "deterministic", "", None)
+
+        if pref == "groq":
+            resolved = _groq_tuple()
+            if resolved:
+                return resolved
+            if openai_key:
+                return ("groq", self.openai_model or self.groq_model, self.groq_base_url.rstrip("/"), openai_key)
+            return ("extractive", "deterministic", "", None)
+
+        if pref == "openai" and openai_key:
+            if openai_key.startswith("gsk_"):
+                resolved = _groq_tuple()
+                if resolved:
+                    return resolved
+            return ("openai", self.openai_model, self.openai_base_url.rstrip("/"), openai_key)
+
+        if pref == "ollama" and ollama_url:
+            return ("ollama", self.ollama_model or "qwen2.5:7b", ollama_url.rstrip("/"), None)
+
+        if pref == "gemini" and gemini_key:
+            return ("gemini", self.gemini_model, "", gemini_key)
+
+        # Auto priority: explicit Groq -> OpenAI -> Ollama -> Gemini
+        if pref == "auto":
+            resolved = _groq_tuple()
+            if resolved:
+                return resolved
+            if openai_key:
+                return ("openai", self.openai_model, self.openai_base_url.rstrip("/"), openai_key)
+            if ollama_url:
+                return ("ollama", self.ollama_model or "qwen2.5:7b", ollama_url.rstrip("/"), None)
+            if gemini_key:
+                return ("gemini", self.gemini_model, "", gemini_key)
+
+        return ("extractive", "deterministic", "", None)
 
     # LangGraph Agentic Planner, Explicit Query Embeddings & Cross-Encoder Reranking
     rag_agent_mode: str = "langgraph"  # langgraph | classic

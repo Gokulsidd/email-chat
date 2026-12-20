@@ -500,31 +500,27 @@ async def _synthesize_answer(
         return _extractive_fallback(question, contexts, is_followup), "extractive_fallback", "deterministic"
 
     settings = get_settings()
-    pref = settings.rag_llm_provider.lower()
+    provider, model_name, base_url, api_key = settings.resolve_llm_target()
     system_prompt, user_prompt = _build_grounded_prompt(question, contexts, history)
 
     try:
-        if pref in ("auto", "gemini") and settings.gemini_api_key:
-            text = await _call_gemini(
-                system_prompt, user_prompt, settings.gemini_api_key, settings.gemini_model
-            )
-            return text, "gemini", settings.gemini_model
+        if provider == "gemini" and api_key:
+            text = await _call_gemini(system_prompt, user_prompt, api_key, model_name)
+            return text, "gemini", model_name
 
-        if pref in ("auto", "openai") and settings.openai_api_key:
+        if provider in ("groq", "openai") and api_key:
             text = await _call_openai_compat(
                 system_prompt,
                 user_prompt,
-                settings.openai_api_key,
-                settings.openai_base_url,
-                settings.openai_model,
+                api_key,
+                base_url,
+                model_name,
             )
-            return text, "openai", settings.openai_model
+            return text, provider, model_name
 
-        if pref in ("auto", "ollama") and settings.ollama_base_url:
-            text = await _call_ollama(
-                system_prompt, user_prompt, settings.ollama_base_url, settings.ollama_model
-            )
-            return text, "ollama", settings.ollama_model
+        if provider == "ollama" and base_url:
+            text = await _call_ollama(system_prompt, user_prompt, base_url, model_name)
+            return text, "ollama", model_name
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         detail = ""

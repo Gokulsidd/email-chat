@@ -304,13 +304,7 @@ class SyncManager:
         if self.state.running and self.state.rate_per_sec > 0.1 and pg_unsynced > 0:
             eta_seconds = int(pg_unsynced / self.state.rate_per_sec)
 
-        active_llm = (
-            settings.ollama_model
-            if settings.rag_llm_provider.lower() == "ollama"
-            else settings.gemini_model
-            if settings.rag_llm_provider.lower() == "gemini"
-            else settings.openai_model
-        )
+        resolved_provider, resolved_model, _, _ = settings.resolve_llm_target()
 
         return {
             "vespa_status": vespa_status,
@@ -333,8 +327,8 @@ class SyncManager:
                 "paged_attributes": ["source_file", "message_id", "mailbox", "folder", "recipients"],
             },
             "models": {
-                "llm_provider": settings.rag_llm_provider,
-                "llm_model": active_llm,
+                "llm_provider": resolved_provider,
+                "llm_model": resolved_model,
                 "embedding_model": settings.query_embedder_model,
                 "reranker_model": settings.reranker_model,
             },

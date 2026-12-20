@@ -218,7 +218,13 @@ OLLAMA_NUM_CTX=8192
 # OLLAMA_MODEL=qwen2.5:7b
 # OLLAMA_NUM_CTX=8192
 
-# OPTION 3 (Zero-GPU Server — OpenAI / Azure OpenAI / Company vLLM / LiteLLM):
+# OPTION 3 (Zero-GPU Server — Groq Cloud Ultra-Fast Inference, https://console.groq.com/keys):
+# RAG_LLM_PROVIDER=groq
+# GROQ_API_KEY=gsk_...
+# GROQ_BASE_URL=https://api.groq.com/openai/v1
+# GROQ_MODEL=openai/gpt-oss-120b
+
+# OPTION 4 (Zero-GPU Server — OpenAI / Azure OpenAI / Company vLLM / LiteLLM):
 # RAG_LLM_PROVIDER=openai
 # OPENAI_API_KEY=sk-...
 # OPENAI_BASE_URL=https://api.openai.com/v1
