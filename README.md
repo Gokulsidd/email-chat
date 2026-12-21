@@ -1,8 +1,8 @@
 # Vespa AI — Enterprise Hybrid Search & Agentic RAG (`vespa-poc`)
 
-> **Version**: `v0.8.4` (see [`VERSIONS.md`](./VERSIONS.md))
+> **Version**: `v0.9.0` (see [`VERSIONS.md`](./VERSIONS.md)) · **Full Documentation Hub**: [`docs/README.md`](./docs/README.md)
 >
-> A production-style, Dockerized **Enterprise Knowledge & Email RAG Platform** combining **PostgreSQL 16** (ACID source of truth), **Vespa 8** (`768-dim bfloat16` HNSW + BM25 + Global-Phase RRF), **LangGraph** stateful tool-calling with **FastEmbed ONNX** (`BAAI/bge-base-en-v1.5` + `BAAI/bge-reranker-base`) + **Ollama / OpenAI / Gemini**, and a minimal monochrome **Next.js 15 Antigravity IDE-style UI** with real-time SSE thinking & token streaming.
+> A production-style, Dockerized **Enterprise Knowledge & Email RAG Platform** combining **PostgreSQL 16** (ACID source of truth), **Vespa 8** (`768-dim bfloat16` HNSW + BM25 + Global-Phase RRF), **LangGraph** stateful tool-calling with **FastEmbed ONNX** (`BAAI/bge-base-en-v1.5` + `BAAI/bge-reranker-base`) + **Groq / Ollama / OpenAI / Gemini**, and a minimal monochrome **Next.js 15 Antigravity IDE-style UI** with real-time SSE thinking & token streaming.
 
 ---
 
@@ -16,84 +16,64 @@
 
 - **LangGraph Tool-Calling Agent with Live SSE Streaming**
   - Cyclic `agent <-> tools -> finalize` graph with 4 Pydantic-hardened tools (`search_emails`, `search_documents`, `get_full_records` from PostgreSQL, `get_corpus_stats`).
-  - Zero-buffer Server-Sent Events (`POST /api/v1/rag/chat/stream`) streams live thinking phases, step-by-step trace latencies, early clickable `[C#]` citations, and token-by-token LLM output with instant `Esc`/Stop cancellation.
+  - First-class **Groq Cloud** (`openai/gpt-oss-120b`, `~1.8s` end-to-end, zero local GPU RAM), **Local Ollama**, **OpenAI**, and **Gemini** support with automatic credential redaction (`gsk_`, `sk-`, `AIza`, `AQ.`).
+  - Zero-buffer Server-Sent Events (`POST /api/v1/rag/chat/stream`) streams live thinking phases, step latencies, early `[C#]` citations, and token-by-token LLM output with instant `Esc`/Stop cancellation.
 
-- **Minimal Monochrome Enterprise UI (`http://localhost:3000`)**
-  - **`/` Agentic Chat**: Antigravity IDE command chatbox (`/` slash commands, `@` mentions, inline removable filter chips, 5-field filter bar, drag-and-drop `.pdf`/`.docx`/`.xlsx`/`.eml` ingestion, hover Edit/Copy on prompts, PostgreSQL Evidence Drawer, and global **`Ctrl+K`** Command Palette).
-  - **`/explorer` Search Explorer**: 3-Mode Benchmark Arena (`BM25` vs `Semantic HNSW` vs `Hybrid RRF`), Single Inspector, and 1-Click 12-Case Golden Eval Scorecard.
-  - **`/sync` Sync Manager**: Start/Pause/1-Batch/Full Re-Index PostgreSQL → Vespa sync, Enron batch ingestion, live throughput/ETA, parity telemetry, and batch logs.
-  - **`/hardware` Hardware Usage Monitor**: Live 3-level nested telemetry across Docker VM, all **11 internal Vespa daemons** + Proton schemas + JDisc threadpools, **Ollama GPU VRAM vs RAM offload**, **PostgreSQL tables + Heap/TOAST + 19 B-tree indexes**, **FastAPI ONNX + mounted volumes**, **Next.js V8 heap**, and observed `100k`/`500k`/`1M` email scale projections.
+- **All 6 Enterprise UI Screens Live (`http://localhost:3000`)**
+  - **`/` Agentic Chat**: Antigravity IDE command chatbox (`/` slash commands, `@` mentions, inline removable filter chips, 5-field filter bar, drag-and-drop `.pdf`/`.docx`/`.xlsx`/`.eml` ingestion, hover Edit/Copy, PostgreSQL Evidence Drawer, and global **`Ctrl+K`** Command Palette).
+  - **`/explorer` Visually Guided Search Explorer**: Interactive 6-stage query lifecycle guide, 4 search mode explainer cards, Live 3-Mode Compare Lab (`BM25` vs `Semantic HNSW` vs `Hybrid RRF`), and 12-Case Golden Eval Scorecard.
+  - **`/sync` Sync Manager & Storage Blueprint**: Start/Pause/1-Batch/Full Re-Index PostgreSQL → Vespa sync, visual 4-stage pipeline, live PostgreSQL vs Vespa storage layout, and **Live Single-Record PostgreSQL JSON vs Vespa Document Inspector**.
+  - **`/hardware` Nested Hardware Monitor**: Live 3-level nested telemetry across Docker VM, all **11 internal Vespa daemons** + Proton schemas + JDisc threadpools, Ollama GPU VRAM / Cloud API status, PostgreSQL tables + 19 B-tree indexes, FastAPI ONNX + volumes, Next.js V8 heap, and observed `100k`/`500k`/`1M` scale projections.
+  - **`/connectors` Enterprise Connectors & Upload Hub**: Live status cards (`Enron CSV`, `Outlook`, `Exchange`, `OneDrive`, `Laserfiche`), multi-file drag-and-drop binary uploader with configurable chunking & extraction receipts, quick document push, and ingested documents browser with cascading delete.
+  - **`/monitor` Backend Observability & Logs**: Live API KPIs (`uptime`, `total_requests`, `avg_latency`, `error_rate`, Postgres/Vespa health), per-route latency/status table, and secret-redacted filterable `X-Request-ID` log stream.
 
-- **Single-Port Architecture**: Next.js proxies all API & SSE traffic via `/api/backend/* -> http://api:8000/*`, so **only port `3000`** needs to be exposed or shared.
+- **Single-Port Architecture**: Next.js proxies all API & SSE traffic via `/api/backend/* -> http://api:8000/*`, so **only 1 port** needs to be exposed or shared.
 
 ---
 
 ## Quick Start (Local Docker)
 
-### 1. Prerequisites
-- Docker Engine `24+` & Docker Compose `v2`
-- `16 GB+` RAM recommended
-- Optional: local [Ollama](https://ollama.com) (`ollama pull qwen2.5:7b`) OR an OpenAI / Azure OpenAI / Gemini API key
-
-### 2. Configure Environment
 ```bash
 cp .env.example .env
-# Edit .env with your preferred LLM provider (Ollama, OpenAI, or Gemini)
-```
-
-### 3. Build & Start All Services
-```bash
+# Edit .env: set RAG_LLM_PROVIDER=groq + GROQ_API_KEY (or ollama / openai / gemini)
 docker compose up -d --build --wait
 ```
 
-### 4. Open the Application
-| Screen | URL |
+| Screen | Local URL |
 | :--- | :--- |
 | **Agentic RAG Chat** | http://localhost:3000 |
-| **Hybrid Search Explorer & Eval** | http://localhost:3000/explorer |
-| **PostgreSQL ↔ Vespa Sync Manager** | http://localhost:3000/sync |
-| **Nested Hardware & Resource Monitor** | http://localhost:3000/hardware |
+| **Search Explorer & Guide** | http://localhost:3000/explorer |
+| **Sync Manager & Record JSON Inspector** | http://localhost:3000/sync |
+| **Nested Hardware Usage Monitor** | http://localhost:3000/hardware |
+| **Enterprise Connectors & Upload Hub** | http://localhost:3000/connectors |
+| **Backend Observability & Logs** | http://localhost:3000/monitor |
 | **FastAPI OpenAPI Docs (Swagger)** | http://localhost:8000/docs |
 
 ---
 
-## Project Layout
+## Repository Structure
 
 ```text
 vespa-poc/
 ├── app/                         # FastAPI backend, LangGraph agent, Vespa/PG/Sync/Hardware services
-│   ├── agent/                   # StateGraph (graph.py), AgentRunContext (state.py), tools.py
-│   ├── api/routes/              # rag, vespa, sync, emails, documents, connectors, monitoring, health
-│   ├── core/                    # Typed pydantic-settings config & redacted ring-buffer logging
-│   ├── db/                      # Async SQLAlchemy models & session factory
-│   └── services/                # vespa, embeddings, agentic_rag, sync_manager, eval_suite, hardware_monitor
 ├── vespa/app/                   # Vespa 8 application package (services.xml, email.sd, doc.sd)
 ├── frontend/                    # Next.js 15 + React 19 + Tailwind v4 + TanStack Query + Zustand UI
-│   └── src/
-│       ├── app/                 # /, /explorer, /sync, /hardware, /api/health, SSE proxy route
-│       ├── components/          # chat, explorer, sync, hardware, shared, ui primitives
-│       ├── hooks/               # React Query hooks
-│       ├── services/            # Axios client pool, domain APIs, response adapters
-│       └── store/               # Zustand chat & UI stores
 ├── scripts/                     # Incremental Enron ingestion & Golden RAG evaluation CLI scripts
+├── docs/                        # Organized documentation hub (see docs/README.md)
+│   ├── devops/                  # Beginner-to-pro Linux, WinSCP/.ppk, Docker, Git & safe server deploy guides
+│   ├── architecture/            # Search internals, system infra, frontend architecture & ports/endpoints
+│   └── project/                 # Project status, roadmap, living memory & command audit log
 ├── docker-compose.yml           # PostgreSQL 16 + Vespa 8 + vespa-init + FastAPI + Next.js
 ├── Dockerfile                   # Python 3.12 non-root backend image
-├── VERSION                      # Semantic version file (0.8.4)
-└── VERSIONS.md                  # Full release history & pinned package/model manifest
+├── VERSION                      # Semantic version file (0.9.0)
+├── VERSIONS.md                  # Full release history & pinned package/model manifest
+└── README.md                    # This file
 ```
 
 ---
 
-## Documentation Index
+## Documentation Quick Links
 
-| Document | Purpose |
-| :--- | :--- |
-| [`SERVER_DEPLOYMENT_GUIDE.md`](./SERVER_DEPLOYMENT_GUIDE.md) | Step-by-step Linux (Ubuntu/Debian/RHEL), Windows, macOS & Cloud VM deployment, Nginx/Caddy SSE proxy, and offline model/CSV transfer |
-| [`HOW_SEARCH_WORKS.md`](./HOW_SEARCH_WORKS.md) | End-to-end explanation of indexing, Vespa vs PostgreSQL storage, and the 8-stage hybrid RAG pipeline |
-| [`ARCHITECTURE_AND_INFRA_REPORT.md`](./ARCHITECTURE_AND_INFRA_REPORT.md) | System architecture, infrastructure topology, live memory profile, and hardware sizing tiers |
-| [`PORTS_AND_ENDPOINTS.md`](./PORTS_AND_ENDPOINTS.md) | Complete reference of all container ports, REST/SSE endpoints, and frontend routes |
-| [`FRONTEND_ARCHITECTURE.md`](./FRONTEND_ARCHITECTURE.md) | Next.js 15 modular architecture, security headers/CSP, and phase verification log |
-| [`PROJECT_STATUS_REPORT.md`](./PROJECT_STATUS_REPORT.md) | Full tech stack, package inventory, completed capabilities, and roadmap |
-| [`POST_POC_ROADMAP.md`](./POST_POC_ROADMAP.md) | Production hardening & post-POC backlog (OAuth/RBAC, live Graph webhooks, CI/CD) |
-| [`COMMAND_LOG.md`](./COMMAND_LOG.md) | Chronological developer command manual & operational audit trail |
-| [`VERSIONS.md`](./VERSIONS.md) | Release changelog and exact container/model/package versions |
+- **Deploying to a Remote Linux Server?** Start with **[`docs/devops/01-linux-server-beginners-guide.md`](./docs/devops/01-linux-server-beginners-guide.md)** → **[`02-file-transfer`](./docs/devops/02-file-transfer-winscp-scp-ssh.md)** → **[`03-docker`](./docs/devops/03-docker-on-remote-server-pro-guide.md)** → **[`04-git`](./docs/devops/04-git-workflow-on-remote-server.md)** → **[`05-safe-vespa-deploy`](./docs/devops/05-vespa-safe-shared-server-deployment.md)**.
+- **Understanding How Search & Storage Work?** Read **[`docs/architecture/HOW_SEARCH_WORKS.md`](./docs/architecture/HOW_SEARCH_WORKS.md)** and **[`docs/architecture/PORTS_AND_ENDPOINTS.md`](./docs/architecture/PORTS_AND_ENDPOINTS.md)**.
+- **Full Documentation Index**: See **[`docs/README.md`](./docs/README.md)**.

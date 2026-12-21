@@ -1,6 +1,6 @@
 # Production-Style Server Deployment Guide (`vespa-poc` / `email-chat`)
 
-> **Repository**: https://github.com/Gokulsidd/email-chat.git · **Release Tag**: `v0.8.4` (see [`VERSIONS.md`](./VERSIONS.md))
+> **Repository**: https://github.com/Gokulsidd/email-chat.git · **Release Tag**: `v0.9.0` (see [`VERSIONS.md`](../../VERSIONS.md)) · **Shared-Server Series**: [`01`–`05`](./01-linux-server-beginners-guide.md)
 >
 > **Goal**: Deploy this **exact** Enterprise Hybrid Search & Agentic AI RAG stack (**PostgreSQL 16 + Vespa 8 (`768d bfloat16` HNSW) + FastAPI LangGraph + FastEmbed ONNX (`bge-base-en-v1.5` & `bge-reranker-base`) + Ollama/API LLM + Next.js 15 Antigravity UI with live SSE streaming**) onto a **Linux company dev server** (or Windows/macOS/Cloud VM) and **share one direct URL** with your team.
 

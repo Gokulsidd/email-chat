@@ -357,6 +357,7 @@ vespa-poc/
 ### Iteration 10 — UI Phase 5 (`/monitor` Observability & Logs Console) + Live Single-Record Postgres/Vespa JSON Inspector (`v0.9.0`, 2026-12-21)
 - **Live Single-Record Storage Structure (`GET /api/v1/sync/sample-record` + `record-json-inspector.tsx`)**: Displays 1 real stored record (`Email + Attachment`, `Enron Email`, or `Enterprise Doc` with **Next Sample** cycling) side-by-side as normalized PostgreSQL JSON (`public.emails` + `public.email_attachments` / `public.documents`) vs the exact flat Vespa `POST /document/v1/...` payload + derived `768d bfloat16` HNSW & BM25 annotations + field-by-field mapping pills.
 - **UI Phase 5 (`/monitor` — `monitor-console.tsx`, `use-monitor.ts`)**: Live KPI strip (`uptime`, `total_requests`, `avg_latency`, `error_rate` + Postgres/Vespa health), per-route latency/status table, and secret-redacted structured log ring buffer with level pills, logger search, clickable `X-Request-ID` trace filtering, copy logs, and `3s`/`10s`/`Paused` polling. All 6 UI routes are now 100% live (`ready: true`).
+- **Docs Taxonomy & Modular Remote DevOps Series (`docs/`)**: Organized all markdown docs out of repo root (leaving only `README.md`, `VERSIONS.md`, `VERSION`) into `docs/devops/`, `docs/architecture/`, and `docs/project/` with a `docs/README.md` hub, and authored 5 focused beginner-to-pro DevOps guides (`01` Linux Server, `02` WinSCP/`.ppk`/SCP/VS Code, `03` Shared-Server Safe Docker + `mem_limit`, `04` Server Git Workflow, `05` Safe Shared-Server Vespa Deployment & End-Product URL).
 
 ---
 
