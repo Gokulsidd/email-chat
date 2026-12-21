@@ -344,6 +344,11 @@ vespa-poc/
 - **Verified Live**: End-to-end stream through `http://frontend:3000/api/backend/api/v1/rag/chat/stream` returned `200 text/event-stream` with **`5` live status events**, **`3` trace steps**, **`1` early citation event**, and **`252` progressive LLM tokens** before `done` (`0` proxy buffering, `0` TS/ESLint errors).
 - **Server Deployment Runbook Created**: Created [SERVER_DEPLOYMENT_GUIDE.md](./SERVER_DEPLOYMENT_GUIDE.md) and refreshed `.env.example` with full Linux (Ubuntu/Debian/RHEL) + Windows/macOS/Cloud VM deployment steps, containerized vs host Linux Ollama overrides, SSE-safe Nginx (`proxy_buffering off`) & Caddy reverse proxy configs, UFW/firewalld hardening, Postgres dump/restore migration, and Day-2 backup/update ops.
 
+### Iteration 8e — Groq First-Class Support, `/sync` Storage Blueprint & `/explorer` Visual Learning Guide (2026-12-21)
+- **Groq API Support**: Added `GROQ_*` settings + `Settings.resolve_llm_target()` with automatic `gsk_` → `https://api.groq.com/openai/v1` routing, `gsk_` secret redaction in `app/core/logging.py`, Cloud API mode (`5/5` healthy, `0 local VRAM`) in `/hardware`, and verified live `openai/gpt-oss-120b` streaming (`1.84 s`, `336` tokens).
+- **Visual Storage Blueprint (`/sync`)**: Removed raw terminal log console; added 4-step pipeline flow + side-by-side live PostgreSQL (`emails` Heap/TOAST/B-Tree, `email_attachments`, `documents`, `ingestion_checkpoints`) vs Vespa 8 (Tier 1 In-RAM `768d bfloat16` HNSW, Tier 2 Disk BM25 + WAL, Tier 3 Paged Cold Attributes) cards.
+- **Visually Guided Search Lab (`/explorer`)**: Replaced dense controls with 3 focused tabs — **1. Visual Guide** (clickable 6-stage Query Lifecycle + 4 interactive Search Mode cards with 1-click live demos + Storage Map), **2. Live Compare Lab** (guided lessons + plain-English RRF overlap summary + 3-Mode Arena / Single Mode), and **3. 12-Case Eval**.
+
 ---
 
 ## 6. Quick Runtime Reference (Temp Memory)
