@@ -1,6 +1,6 @@
 # Versions & Release Manifest (`vespa-poc`)
 
-> **Current Release**: `v0.8.4` (`2026-12-18`) — Enterprise Hybrid Search, LangGraph Agentic RAG, Monochrome Antigravity UI, Live SSE Thinking/Token Streaming & Nested Hardware Monitor.
+> **Current Release**: `v0.9.0` (`2026-12-21`) — All 5 UI Phases Complete (`/`, `/explorer`, `/sync`, `/hardware`, `/connectors`, `/monitor`), Groq Cloud API Support, Visual Storage Blueprint + Live Single-Record JSON Inspector, and Guided Search Learning Lab.
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Version | Date | Milestone Summary |
 | :---: | :---: | :--- |
+| **`v0.9.0`** | `2026-12-21` | **All 5 UI Phases Complete**: UI Phase 5 **Observability & Logs Console (`/monitor`)**, UI Phase 4 **Enterprise Connectors & Binary Upload Hub (`/connectors`)**, live **Single-Record PostgreSQL vs Vespa JSON Inspector** (`GET /api/v1/sync/sample-record`), visually guided **Search Learning Lab (`/explorer`)**, visual **Storage Blueprint (`/sync`)**, and first-class **Groq API (`openai/gpt-oss-120b`) + `gsk_` secret redaction**. |
 | **`v0.8.4`** | `2026-12-18` | End-to-end **SSE live agent progress & token streaming** (`/api/v1/rag/chat/stream` + zero-buffer Next.js proxy) and production [SERVER_DEPLOYMENT_GUIDE.md](./SERVER_DEPLOYMENT_GUIDE.md). |
 | **`v0.8.3`** | `2026-12-18` | Dedicated **3-level nested Hardware & Resource Usage Monitor** (`/hardware` & `GET /api/v1/monitor/hardware`) across Docker VM, Vespa 11 daemons/schemas/JVM, Ollama GPU VRAM, PostgreSQL tables/indexes, FastAPI ONNX/volumes, and Next.js V8 heap. |
 | **`v0.8.2`** | `2026-12-18` | **Minimal Monochrome Enterprise & Antigravity IDE Chatbox** (`/` slash commands, `@` mentions, inline filter chips, 5-field filter bar, drag-and-drop upload, `AbortController` Stop, global `Ctrl+K` Command Palette). |

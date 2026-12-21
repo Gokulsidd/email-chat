@@ -72,6 +72,7 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { id: "sync", command: "/sync", hint: "", description: "Open Sync Manager", icon: "nav" },
   { id: "hardware", command: "/hardware", hint: "", description: "Open Hardware & Resource Usage", icon: "nav" },
   { id: "connectors", command: "/connectors", hint: "", description: "Open Enterprise Connectors & Upload Hub", icon: "nav" },
+  { id: "monitor", command: "/monitor", hint: "", description: "Open Backend Observability & Logs", icon: "nav" },
   { id: "new", command: "/new", hint: "", description: "Start a new conversation", icon: "terminal" },
 ];
 
@@ -280,6 +281,9 @@ export function ChatComposer({
         break;
       case "connectors":
         router.push("/connectors");
+        break;
+      case "monitor":
+        router.push("/monitor");
         break;
       case "new":
         createSession();

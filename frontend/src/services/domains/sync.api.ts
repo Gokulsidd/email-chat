@@ -104,6 +104,25 @@ function adaptSyncStatus(raw: Record<string, unknown>): SyncStatusResponse {
   };
 }
 
+export type SampleRecordKind = "email_attachment" | "email_enron" | "document";
+
+export interface SampleRecordFieldMapping {
+  readonly pg: string;
+  readonly vespa: string;
+  readonly tier: string;
+}
+
+export interface SampleStorageRecordResponse {
+  readonly kind: SampleRecordKind;
+  readonly record_id: string;
+  readonly label: string;
+  readonly vespa_synced: boolean;
+  readonly vespa_live_verified?: boolean;
+  readonly postgres_json: Record<string, unknown>;
+  readonly vespa_json: Record<string, unknown>;
+  readonly field_mappings: readonly SampleRecordFieldMapping[];
+}
+
 export const syncApi = {
   async getStatus(signal?: AbortSignal): Promise<SyncStatusResponse> {
     const client = getHttpClient();
@@ -111,6 +130,19 @@ export const syncApi = {
       signal,
     });
     return adaptSyncStatus(data);
+  },
+
+  async getSampleRecord(
+    kind: SampleRecordKind = "email_attachment",
+    offset = 0,
+    signal?: AbortSignal
+  ): Promise<SampleStorageRecordResponse> {
+    const client = getHttpClient();
+    const { data } = await client.get<SampleStorageRecordResponse>("/api/v1/sync/sample-record", {
+      params: { kind, offset },
+      signal,
+    });
+    return data;
   },
 
   async start(params: {

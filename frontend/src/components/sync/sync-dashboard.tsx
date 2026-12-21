@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 
 import { ErrorBanner } from "@/components/shared/error-banner";
+import { RecordJsonInspector } from "@/components/sync/record-json-inspector";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useHardwareUsage } from "@/hooks/use-hardware-usage";
@@ -724,6 +725,9 @@ export function SyncDashboard() {
               </div>
             </section>
           </div>
+
+          {/* Live Single-Record Postgres JSON vs Vespa Document Payload Inspector */}
+          <RecordJsonInspector />
 
           {/* Compact Footer Row: Active AI Stack + Quick Enron Ingest */}
           <div className="grid gap-4 lg:grid-cols-3">

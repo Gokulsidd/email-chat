@@ -354,6 +354,10 @@ vespa-poc/
 - **Capabilities**: 5 live enterprise connector cards (`Enron CSV`, `Outlook`, `Exchange`, `OneDrive`, `Laserfiche`) with Postgres↔Vespa sync bars & env-var checklists, multi-file drag-and-drop Binary Upload Studio (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, `.md`, `.json`, `.eml`) with configurable `chunk_size` / `chunk_overlap` / `auto-sync` & live extraction receipts, Quick Document Push (`POST /api/v1/connectors/{source}/ingest`), and an Ingested Enterprise Documents browser (`GET/DELETE /api/v1/documents`) with preview & cascading Postgres+Vespa delete.
 - **Verified Live**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/connectors` (`161 kB` First Load JS) HTTP `200`, live OneDrive ingest → Vespa 768d sync → `204` cascading delete verified through `:3000`.
 
+### Iteration 10 — UI Phase 5 (`/monitor` Observability & Logs Console) + Live Single-Record Postgres/Vespa JSON Inspector (`v0.9.0`, 2026-12-21)
+- **Live Single-Record Storage Structure (`GET /api/v1/sync/sample-record` + `record-json-inspector.tsx`)**: Displays 1 real stored record (`Email + Attachment`, `Enron Email`, or `Enterprise Doc` with **Next Sample** cycling) side-by-side as normalized PostgreSQL JSON (`public.emails` + `public.email_attachments` / `public.documents`) vs the exact flat Vespa `POST /document/v1/...` payload + derived `768d bfloat16` HNSW & BM25 annotations + field-by-field mapping pills.
+- **UI Phase 5 (`/monitor` — `monitor-console.tsx`, `use-monitor.ts`)**: Live KPI strip (`uptime`, `total_requests`, `avg_latency`, `error_rate` + Postgres/Vespa health), per-route latency/status table, and secret-redacted structured log ring buffer with level pills, logger search, clickable `X-Request-ID` trace filtering, copy logs, and `3s`/`10s`/`Paused` polling. All 6 UI routes are now 100% live (`ready: true`).
+
 ---
 
 ## 6. Quick Runtime Reference (Temp Memory)

@@ -62,7 +62,7 @@ export const ROUTE_MANIFEST: readonly RouteManifestEntry[] = Object.freeze([
     description: "Live FastAPI HTTP metrics, request traces, and structured logs",
     icon: "activity",
     phase: "UI Phase 5",
-    ready: false,
+    ready: true,
   },
 ]);
 

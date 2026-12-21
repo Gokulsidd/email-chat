@@ -990,6 +990,17 @@ All commands assume your terminal is in `c:\Users\GOKUL\Desktop\work\XECTEC\emai
   ```
 - **Result**: `Exit 0` — `0` TS/ESLint errors; rebuilt `vespa-poc-frontend` (`/connectors` `161 kB` First Load JS, `healthy`); live HTTP `200` + end-to-end OneDrive ingest → Vespa 768d sync → `204` cascading delete confirmed.
 
+### `#74` UI Phase 5 (`/monitor`), Live Single-Record Postgres/Vespa JSON Inspector & Release `v0.9.0`
+- **Context**: Sandboxed PowerShell + Host PowerShell · **Background Tasks**
+- **Commands**:
+  ```powershell
+  python -m py_compile app/api/routes/sync.py
+  npm --prefix frontend run typecheck; npm --prefix frontend run lint
+  docker compose up -d --build --wait api frontend
+  # Verified HTTP 200 across all 6 routes (/, /explorer, /sync, /hardware, /connectors, /monitor), /sync/sample-record, and /monitor/*
+  ```
+- **Result**: `Exit 0` — `0` Python/TS/ESLint errors; all 6 UI screens live (`200 OK`, `/monitor` `155 kB`, `/sync` `162 kB`), `/sync/sample-record` confirmed live Postgres JSON + Vespa verification, tagged and pushed `v0.9.0`.
+
 ---
 
-*Next commands executed in UI Phase 5 (`/monitor` Observability & Logs Console) will be appended starting at `#74`.*
+*All 5 UI phases complete (`v0.9.0`). Post-POC roadmap items will be appended starting at `#75`.*

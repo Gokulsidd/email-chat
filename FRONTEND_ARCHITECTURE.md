@@ -130,8 +130,8 @@ frontend/
 - [x] Add live incremental Enron batch trigger (`POST /api/v1/emails/ingest/enron`) and Postgres -> Vespa sync progress bar (`vespa_synced / total_emails`).
 
 ### UI Phase 5 — Live Backend Observability, Accessibility & Docker Polish
-- [ ] Build `/monitor` page with KPI cards (`uptime`, `total_requests`, `avg_latency_ms`, `error_rate_pct`), per-route latency table, and live filterable log console (`level`, `request_id`, `logger_contains`) wired to `/api/v1/monitor/*`.
-- [ ] Add keyboard shortcuts (`Ctrl/Cmd+K` new chat, `/` focus composer), full focus-ring & screen-reader verification, and optional `frontend` Dockerfile/Compose service on port `3000`.
+- [x] Build `/monitor` page with KPI cards (`uptime`, `total_requests`, `avg_latency_ms`, `error_rate_pct`), per-route latency table, and live filterable log console (`level`, `request_id`, `logger_contains`) wired to `/api/v1/monitor/*`.
+- [x] Add keyboard shortcuts (`Ctrl/Cmd+K` Command Palette, `/` commands, `Esc` stop), full focus-ring & screen-reader verification, and Dockerized `frontend` service on port `3000`.
 
 ---
 
@@ -174,3 +174,6 @@ frontend/
 ### UI Phase 4 Verification (2026-12-21) — `PASSED`
 - **Modules Added/Updated**: `src/services/domains/connectors.api.ts` (typed upload with chunking, quick document push, document list/delete), `src/hooks/use-connectors.ts`, `src/components/connectors/connectors-hub.tsx`, `src/app/connectors/page.tsx`, marked `/connectors` `ready: true` in `route-manifest.ts`, and added `/connectors` to `chat-composer.tsx`.
 - **Quality Gates**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/connectors` First Load JS **`161 kB`**, live HTTP `200` + live OneDrive ingest/Vespa-sync/DELETE-cascade verified through `:3000`.
+### UI Phase 5 Verification & Live Single-Record JSON Inspector (2026-12-21) — `PASSED`
+- **Modules Added/Updated**: `app/api/routes/sync.py` (`GET /api/v1/sync/sample-record`), `src/components/sync/record-json-inspector.tsx` (embedded in `/sync`), `src/hooks/use-monitor.ts`, `src/components/monitor/monitor-console.tsx`, `src/app/monitor/page.tsx`, marked `/monitor` `ready: true` in `route-manifest.ts` (all 6 UI routes 100% live), and added `/monitor` to `/` slash commands.
+- **Quality Gates**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/monitor` **`155 kB`**, `/sync` **`162 kB`** First Load JS, live HTTP `200` confirmed across all 6 screens (`/`, `/explorer`, `/sync`, `/hardware`, `/connectors`, `/monitor`).

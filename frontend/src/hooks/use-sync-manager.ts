@@ -3,11 +3,27 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { NormalizedApiError } from "@/services/adapters/response-adapter";
-import { syncApi, type SyncStatusResponse } from "@/services/domains/sync.api";
+import {
+  syncApi,
+  type SampleRecordKind,
+  type SampleStorageRecordResponse,
+  type SyncStatusResponse,
+} from "@/services/domains/sync.api";
 
 export const syncQueryKeys = {
   status: ["sync", "status"] as const,
+  sampleRecord: (kind: SampleRecordKind, offset: number) =>
+    ["sync", "sample-record", kind, offset] as const,
 };
+
+export function useSampleStorageRecord(kind: SampleRecordKind, offset: number) {
+  return useQuery<SampleStorageRecordResponse, NormalizedApiError>({
+    queryKey: syncQueryKeys.sampleRecord(kind, offset),
+    queryFn: ({ signal }) => syncApi.getSampleRecord(kind, offset, signal),
+    staleTime: 30_000,
+    retry: 1,
+  });
+}
 
 export function useSyncStatus() {
   return useQuery<SyncStatusResponse, NormalizedApiError>({
