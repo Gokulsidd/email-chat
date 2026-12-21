@@ -305,3 +305,32 @@ docker compose down          # Stops ONLY vespa-poc containers (keeps volumes fo
 # If you added an Nginx site:
 # sudo rm -f /etc/nginx/sites-enabled/vespa-ai.conf && sudo nginx -t && sudo systemctl reload nginx
 ```
+
+---
+
+## Appendix — Command-by-Command Reference (What Every Command & Flag Does)
+
+| Step | Command / Flag | Scope & Safety | What It Actually Does |
+| :---: | :--- | :--- | :--- |
+| **1** | `docker compose version` | Read-Only | Verifies Docker Compose v2 plugin is available (required for `ports: !override`). |
+| **1** | `sudo ss -tulpn \| grep -E '...'` | Read-Only | Lists listening (`-l`) TCP (`-t`) & UDP (`-u`) numeric (`-n`) sockets with process names (`-p`) and confirms `3080/5439/8009/8089/19079` are free. |
+| **3** | `sudo mkdir -p /opt/vespa-poc` | Isolated Dir | Creates `/opt/vespa-poc` (`-p` avoids error if it already exists). |
+| **3** | `sudo chown -R "$USER:$USER" /opt/vespa-poc` | Isolated Dir | Grants `developer1` recursive (`-R`) ownership so you can run `git` and `nano` without `sudo`. |
+| **3** | `git clone ...` / `git checkout v0.9.0` | Isolated Dir | Downloads the repo and optionally pins to verified tag `v0.9.0`. |
+| **4** | `cp .env.example .env` & `nano .env` | Isolated File | Creates untracked `.env` (gitignored) and opens terminal editor (`Ctrl+O` Save, `Ctrl+X` Exit). |
+| **4** | `chmod 600 /opt/vespa-poc/.env` | Security | Sets `rw-------` permissions so **only** `developer1` can read your `GROQ_API_KEY` & DB password. |
+| **5** | `cat <<'EOF' > docker-compose.override.yml` | Isolated File | Writes override file verbatim (`'EOF'` prevents early shell variable expansion). `ports: !override` replaces default ports (`5433/8000/8080`) so `ews-chat` is untouched; `127.0.0.1:` blocks external DB/Vespa/API access; `mem_limit`/`cpus` hard-cap RAM at `7.67 GiB` so `0B Swap` never OOM-kills existing apps. |
+| **6** | `tmux new -s vespa-deploy` | Session | Keeps long builds/syncs alive even if SSH drops (`Ctrl+B` then `D` to detach; `tmux attach -t vespa-deploy` to resume). |
+| **6** | `docker compose up -d --build --wait` | `vespa-poc` Only | Builds images (`--build`), starts in background (`-d`), and waits until all healthchecks pass (`--wait`). |
+| **6** | `docker compose ps` & `docker stats --no-stream ...` | Read-Only | Shows status, health, and live CPU/RAM for **only** `vespa-poc-*` containers. |
+| **7** | `docker compose exec -T db pg_dump ... -Fc` | Local DB Only | Exports compressed custom-format (`-Fc`) binary Postgres backup (`-T` disables TTY so binary stdout stays intact). |
+| **7** | `docker compose exec -T db pg_restore --clean --if-exists --no-owner` | `vespa-poc-db` Only | Restores your dump cleanly into `vespa-poc-db` without role mismatch errors. |
+| **7** | `psql ... -c "UPDATE emails SET vespa_synced = FALSE..."` | `vespa-poc-db` Only | Marks restored rows unsynced so the server's Vespa computes fresh `768d bfloat16` vectors. |
+| **7** | `rm -f /tmp/vespa_poc_dump.dump` | Cleanup | Deletes the temporary dump from `/tmp` (`-f` no prompt) after restore. |
+| **7** | `curl -X POST http://127.0.0.1:8009/api/v1/sync/start ...` | `vespa-poc-api` Only | Starts background PostgreSQL → Vespa sync (`500`/batch, `4` workers) on port `8009`. |
+| **8** | `sudo ln -s .../sites-available/... .../sites-enabled/...` | Nginx Add-Only | Enables your isolated Nginx vhost without touching any existing company site configs. |
+| **8** | `sudo nginx -t && sudo systemctl reload nginx` | Nginx Safe Reload | Validates syntax (`-t`) first; reloads gracefully with zero downtime only if validation succeeds (`&&`). |
+| **8** | `docker run --rm --network host cloudflare/cloudflared ...` | Ephemeral Tunnel | Starts temporary HTTPS tunnel to `127.0.0.1:3080`; `--rm` deletes container automatically on `Ctrl+C`. |
+| **9** | `curl -s -o /dev/null -w "%{http_code}"` | Read-Only | Checks HTTP `200` on all 6 routes silently (`-s`), discarding body (`-o /dev/null`). |
+| **9** | `curl -N -s -X POST .../chat/stream \| head -n 20` | Read-Only | `-N` (`--no-buffer`) verifies live SSE thinking & token streaming chunks arrive progressively. |
+| **10** | `docker compose down` (`-v` optional) | `vespa-poc` Only | Stops/removes **only** `vespa-poc-*` containers & network (keeps volumes unless `-v` is passed; never touches other projects). |
