@@ -349,6 +349,11 @@ vespa-poc/
 - **Visual Storage Blueprint (`/sync`)**: Removed raw terminal log console; added 4-step pipeline flow + side-by-side live PostgreSQL (`emails` Heap/TOAST/B-Tree, `email_attachments`, `documents`, `ingestion_checkpoints`) vs Vespa 8 (Tier 1 In-RAM `768d bfloat16` HNSW, Tier 2 Disk BM25 + WAL, Tier 3 Paged Cold Attributes) cards.
 - **Visually Guided Search Lab (`/explorer`)**: Replaced dense controls with 3 focused tabs — **1. Visual Guide** (clickable 6-stage Query Lifecycle + 4 interactive Search Mode cards with 1-click live demos + Storage Map), **2. Live Compare Lab** (guided lessons + plain-English RRF overlap summary + 3-Mode Arena / Single Mode), and **3. 12-Case Eval**.
 
+### Iteration 9 — UI Phase 4: Enterprise Connectors & Binary Upload Hub (`/connectors`) (2026-12-21)
+- **Modules Built**: `frontend/src/services/domains/connectors.api.ts`, `frontend/src/hooks/use-connectors.ts`, `frontend/src/components/connectors/connectors-hub.tsx`, `frontend/src/app/connectors/page.tsx`, marked `/connectors` `ready: true` in `route-manifest.ts`, and added `/connectors` to `/` slash commands.
+- **Capabilities**: 5 live enterprise connector cards (`Enron CSV`, `Outlook`, `Exchange`, `OneDrive`, `Laserfiche`) with Postgres↔Vespa sync bars & env-var checklists, multi-file drag-and-drop Binary Upload Studio (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, `.md`, `.json`, `.eml`) with configurable `chunk_size` / `chunk_overlap` / `auto-sync` & live extraction receipts, Quick Document Push (`POST /api/v1/connectors/{source}/ingest`), and an Ingested Enterprise Documents browser (`GET/DELETE /api/v1/documents`) with preview & cascading Postgres+Vespa delete.
+- **Verified Live**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/connectors` (`161 kB` First Load JS) HTTP `200`, live OneDrive ingest → Vespa 768d sync → `204` cascading delete verified through `:3000`.
+
 ---
 
 ## 6. Quick Runtime Reference (Temp Memory)

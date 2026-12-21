@@ -53,7 +53,7 @@ export const ROUTE_MANIFEST: readonly RouteManifestEntry[] = Object.freeze([
     description: "Manage OneDrive, Outlook, Exchange, Laserfiche & Enron ingestion",
     icon: "plug",
     phase: "UI Phase 4",
-    ready: false,
+    ready: true,
   },
   {
     path: "/monitor",

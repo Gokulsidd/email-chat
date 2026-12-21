@@ -980,6 +980,16 @@ All commands assume your terminal is in `c:\Users\GOKUL\Desktop\work\XECTEC\emai
   ```
 - **Result**: `Exit 0` — `0` Python/TS/ESLint errors; `POST http://frontend:3000/api/backend/api/v1/rag/chat/stream` returned `200 text/event-stream` with zero proxy buffering: **`5` live status transitions**, **`3` completed trace steps**, **`1` early citations event**, and **`252` individual LLM tokens** streamed live from `qwen2.5:7b` before `done`.
 
+### `#73` UI Phase 4 — Build, Deploy & Live-Verify Enterprise Connectors & Binary Upload Hub (`/connectors`)
+- **Context**: Sandboxed PowerShell + Host PowerShell · **Background Tasks**
+- **Commands**:
+  ```powershell
+  npm --prefix frontend run typecheck; npm --prefix frontend run lint
+  docker compose up -d --build --wait frontend
+  # Verified GET /connectors (200), GET /api/backend/api/v1/connectors, POST /api/backend/api/v1/connectors/onedrive/ingest -> Vespa sync -> DELETE /api/backend/api/v1/documents/{id} (204)
+  ```
+- **Result**: `Exit 0` — `0` TS/ESLint errors; rebuilt `vespa-poc-frontend` (`/connectors` `161 kB` First Load JS, `healthy`); live HTTP `200` + end-to-end OneDrive ingest → Vespa 768d sync → `204` cascading delete confirmed.
+
 ---
 
-*Next commands executed in UI Phase 4 (`/connectors` Enterprise Upload Hub) will be appended starting at `#73`.*
+*Next commands executed in UI Phase 5 (`/monitor` Observability & Logs Console) will be appended starting at `#74`.*

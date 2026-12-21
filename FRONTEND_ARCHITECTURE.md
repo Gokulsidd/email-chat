@@ -125,9 +125,9 @@ frontend/
 - [ ] Display relevance score visualizations, `duplicate_folders` pills, attachment chips, and side-by-side mode comparison view.
 
 ### UI Phase 4 — Enterprise Connectors & Binary File Upload Hub
-- [ ] Build `/connectors` page rendering live cards for `Enron CSV`, `OneDrive`, `Outlook`, `Exchange`, and `Laserfiche` (`GET /api/v1/connectors`).
-- [ ] Build drag-and-drop binary file uploader (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, `.eml`) wired to `POST /api/v1/connectors/{source}/upload` with extraction & chunk feedback.
-- [ ] Add live incremental Enron batch trigger (`POST /api/v1/emails/ingest/enron`) and Postgres -> Vespa sync progress bar (`vespa_synced / total_emails`).
+- [x] Build `/connectors` page rendering live cards for `Enron CSV`, `OneDrive`, `Outlook`, `Exchange`, and `Laserfiche` (`GET /api/v1/connectors`).
+- [x] Build drag-and-drop binary file uploader (`.pdf`, `.docx`, `.xlsx`, `.txt`, `.csv`, `.eml`) wired to `POST /api/v1/connectors/{source}/upload` with extraction & chunk feedback.
+- [x] Add live incremental Enron batch trigger (`POST /api/v1/emails/ingest/enron`) and Postgres -> Vespa sync progress bar (`vespa_synced / total_emails`).
 
 ### UI Phase 5 — Live Backend Observability, Accessibility & Docker Polish
 - [ ] Build `/monitor` page with KPI cards (`uptime`, `total_requests`, `avg_latency_ms`, `error_rate_pct`), per-route latency table, and live filterable log console (`level`, `request_id`, `logger_contains`) wired to `/api/v1/monitor/*`.
@@ -171,3 +171,6 @@ frontend/
 ### UI Phase 3e — Visual Storage Blueprint (`/sync`) & Visually Guided Search Learning Lab (`/explorer`) (2026-12-21) — `PASSED`
 - **Modules Refactored**: `src/components/sync/sync-dashboard.tsx` (replaced raw console box with 4-step Sources → PostgreSQL → FastAPI → Vespa pipeline and live side-by-side PostgreSQL Heap/TOAST/B-Tree vs Vespa 3-tier RAM/Disk/Paged storage blueprint), `src/components/explorer/search-explorer.tsx` (rebuilt into 3 clean tabs: **1. Visual Guide** with interactive 6-stage query lifecycle + 4 search mode explainer cards + storage map, **2. Live Compare Lab** with guided experiments and plain-English RRF breakdown, **3. 12-Case Eval**).
 - **Quality Gates**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/explorer` **`189 kB`**, `/sync` **`161 kB`** First Load JS, live HTTP `200` verified.
+### UI Phase 4 Verification (2026-12-21) — `PASSED`
+- **Modules Added/Updated**: `src/services/domains/connectors.api.ts` (typed upload with chunking, quick document push, document list/delete), `src/hooks/use-connectors.ts`, `src/components/connectors/connectors-hub.tsx`, `src/app/connectors/page.tsx`, marked `/connectors` `ready: true` in `route-manifest.ts`, and added `/connectors` to `chat-composer.tsx`.
+- **Quality Gates**: `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), `/connectors` First Load JS **`161 kB`**, live HTTP `200` + live OneDrive ingest/Vespa-sync/DELETE-cascade verified through `:3000`.
