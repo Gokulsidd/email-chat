@@ -8,39 +8,32 @@
 
 ---
 
-## Step 1 — Pre-Flight Collision Check (Read-Only, 30 Seconds)
+## Step 1 — Verified Server Audit & Collision-Free Port Map
 
-Run this first to verify which ports & memory are currently taken by existing company apps:
+Already verified on `developer1@iZgw84eq7gww70m65txrucZ`:
+- **Existing Company Containers (DO NOT TOUCH)**: `ews-chat-*` (`8080`, `8000`, `5433`, `4000`, `6380`, `9000`), `notebook-*` (`5055`, `8502`, `8070`), `memos` (`5230`).
+- **Kernel `vm.max_map_count`**: Already **`1048576`** (`> 262144`) — **no `sysctl` change needed!**
+- **Memory**: `14 GiB` total, `6.1 GiB` used by existing apps, **`8.8 GiB` available**, **`0B` Swap**.
 
+| Service | Default Port (Conflicts!) | Assigned Safe Host Port | Binding |
+| :--- | :--- | :---: | :--- |
+| **PostgreSQL 16 (`vespa-poc-db`)** | `5433` *(taken by `ews-chat-postgres-1`)* | **`5439`** | `127.0.0.1` only |
+| **FastAPI (`vespa-poc-api`)** | `8000` *(taken by `ews-chat-backend-1`)* | **`8009`** | `127.0.0.1` only |
+| **Vespa HTTP (`vespa-poc-vespa`)** | `8080` *(taken by `ews-chat-web-1`)* | **`8089`** | `127.0.0.1` only |
+| **Vespa Config (`vespa-poc-vespa`)** | `19071` | **`19079`** | `127.0.0.1` only |
+| **Next.js UI (`vespa-poc-frontend`)** | `3000` | **`3080`** | Public UI entrypoint |
+
+### Quick 5-Second Confirmation Before Launching
 ```bash
-# 1. Verify Compose v2 exists
 docker compose version
-
-# 2. Check ALL ports currently occupied on the server
-sudo ss -tulpn | awk 'NR==1 || /LISTEN/'
-
-# 3. Check existing Docker containers & their ports
-docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
-
-# 4. Check current memory & vm.max_map_count
-free -h
-sysctl vm.max_map_count
+sudo ss -tulpn | grep -E ':(3080|5439|8009|8089|19079)\b' || echo "All 5 ports are FREE!"
 ```
-
-### Pick Non-Colliding Ports
-Look at the `ss -tulpn` output and confirm these ports are **NOT** already listed:
-- **Public UI Port**: `3000` (if `3000` is taken by another company app, pick **`3080`** or **`3100`**!)
-- **Localhost-only Internal Ports**: `5433` (Postgres), `8000` (API), `8080` (Vespa Query), `19071` (Vespa Config). If *any* of these are already used on `127.0.0.1`, shift them in `.env` (e.g. `5439`, `8009`, `8089`, `19079`).
 
 ---
 
-## Step 2 — Safe Kernel Tuning for Vespa (Non-Disruptive)
+## Step 2 — Kernel Tuning (`Already Verified ✓`)
 
-If `sysctl vm.max_map_count` was below `262144`, raise it safely (raising `max_map_count` never hurts existing services; it only increases the allowed mmap ceiling):
-```bash
-sudo sysctl -w vm.max_map_count=262144
-echo "vm.max_map_count=262144" | sudo tee /etc/sysctl.d/99-vespa.conf
-```
+`vm.max_map_count = 1048576` is already configured on this host — **skip this step** and go straight to Step 3.
 
 ---
 
@@ -77,18 +70,18 @@ POSTGRES_PASSWORD=CHANGE_ME_STRONG_DB_PASSWORD
 POSTGRES_DB=vespa_poc
 POSTGRES_HOST=db
 POSTGRES_PORT=5432
-POSTGRES_HOST_PORT=5433
+POSTGRES_HOST_PORT=5439
 
-# Ports (shift any port that collided in Step 1)
-API_HOST_PORT=8000
+# Collision-free host ports for iZgw84eq7gww70m65txrucZ (avoids ews-chat 5433/8000/8080)
+API_HOST_PORT=8009
 FRONTEND_HOST_PORT=3080
 NEXT_PUBLIC_API_BASE_URL=/api/backend
 
-# Vespa 8 Engine (768d bfloat16 HNSW + paged cold attributes)
+# Vespa 8 Engine (internal Docker URLs stay 8080/19071; host bindings shifted to 8089/19079)
 VESPA_URL=http://vespa:8080
 VESPA_CONFIG_URL=http://vespa:19071
-VESPA_HTTP_PORT=8080
-VESPA_CONFIG_PORT=19071
+VESPA_HTTP_PORT=8089
+VESPA_CONFIG_PORT=19079
 VESPA_NAMESPACE=poc
 VESPA_DOCUMENT_TYPE=doc
 VESPA_EMAIL_TYPE=email
@@ -121,28 +114,28 @@ chmod 600 /opt/vespa-poc/.env
 ## Step 5 — Create Safe `docker-compose.override.yml` (Hard RAM Caps + Localhost Isolation)
 
 Because this shared server has **`8.8 GiB` available** and **`0B Swap`**, this override file enforces TWO critical safety guardrails without modifying `docker-compose.yml`:
-1. **Locks internal ports (`5433`, `8000`, `8080`, `19071`) strictly to `127.0.0.1`** — only your frontend port (`3080`) is exposed.
-2. **Caps total RAM (`7.67 GiB` hard ceiling)** and CPU shares so our stack can **never** OOM-kill or starve existing company apps!
+1. **Locks internal ports (`5439`, `8009`, `8089`, `19079`) strictly to `127.0.0.1`** — zero collision with `ews-chat-*` (`5433`, `8000`, `8080`), and only your frontend port (`3080`) is exposed.
+2. **Caps total RAM (`7.67 GiB` hard ceiling)** and CPU shares so our stack can **never** OOM-kill or starve `ews-chat-*`, `notebook-*`, or `memos`!
 
 ```bash
 cat <<'EOF' > /opt/vespa-poc/docker-compose.override.yml
 services:
   db:
     ports: !override
-      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5439}:5432"
     mem_limit: 512m
     cpus: 1.5
 
   vespa:
     ports: !override
-      - "127.0.0.1:${VESPA_HTTP_PORT:-8080}:8080"
-      - "127.0.0.1:${VESPA_CONFIG_PORT:-19071}:19071"
+      - "127.0.0.1:${VESPA_HTTP_PORT:-8089}:8080"
+      - "127.0.0.1:${VESPA_CONFIG_PORT:-19079}:19071"
     mem_limit: 4608m
     cpus: 3.5
 
   api:
     ports: !override
-      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+      - "127.0.0.1:${API_HOST_PORT:-8009}:8000"
     mem_limit: 2450m
     cpus: 2.0
 
@@ -192,9 +185,9 @@ free -h
      "UPDATE emails SET vespa_synced = FALSE, vespa_synced_at = NULL; UPDATE documents SET vespa_synced = FALSE;"
    rm -f /tmp/vespa_poc_dump.dump
    ```
-4. **Sync gently to Vespa** (use `concurrency: 2` or `4` on a shared server so CPU stays calm for other apps):
+4. **Sync gently to Vespa** (use `concurrency: 2` or `4` on this shared server so CPU stays calm for `ews-chat`, `notebook`, and `memos` — note port **`8009`**!):
    ```bash
-   curl -X POST http://127.0.0.1:8000/api/v1/sync/start \
+   curl -X POST http://127.0.0.1:8009/api/v1/sync/start \
      -H "Content-Type: application/json" \
      -d '{"mode":"incremental","batch_size":500,"concurrency":4}'
    ```
