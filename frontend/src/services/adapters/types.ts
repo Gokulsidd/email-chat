@@ -26,6 +26,21 @@ export interface AgentTraceStep {
   readonly note: string | null;
 }
 
+export type UiBlockType =
+  | "analytics_dashboard"
+  | "task_table"
+  | "task_detail_card"
+  | "action_approval"
+  | "bulk_triage"
+  | "draft_reply";
+
+export interface UiBlockPayload {
+  readonly id: string;
+  readonly type: UiBlockType;
+  readonly title: string;
+  readonly data: Record<string, unknown>;
+}
+
 export interface RagChatResult {
   readonly question: string;
   readonly answer: string;
@@ -33,6 +48,7 @@ export interface RagChatResult {
   readonly modelUsed: string;
   readonly citations: readonly RagCitation[];
   readonly agentTrace: readonly AgentTraceStep[];
+  readonly uiBlocks?: readonly UiBlockPayload[];
   readonly totalLatencyMs: number;
 }
 

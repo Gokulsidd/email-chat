@@ -7,6 +7,7 @@ import {
   Activity,
   Command,
   Cpu,
+  LayoutDashboard,
   Menu,
   MessageSquare,
   Moon,
@@ -27,11 +28,13 @@ import { SecurityGroupSelector } from "@/components/chat/security-group-selector
 import { CommandPalette } from "@/components/shared/command-palette";
 import { MockUserSwitcher } from "@/components/shared/mock-user-switcher";
 import { NetworkStatusBanner } from "@/components/shared/network-status-banner";
+import { TaskInspectorDrawer } from "@/components/tasks/task-inspector-drawer";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { APP_CONFIG } from "@/config/constants";
 import { ROUTE_MANIFEST, type RouteManifestEntry } from "@/config/route-manifest";
 import { useBackendMetrics, useEmailStats } from "@/hooks/use-health-summary";
+import { useTaskCapabilities } from "@/hooks/use-tasks";
 import { cn, formatNumber } from "@/lib/utils";
 import { useChatStore } from "@/store/chat-store";
 import { useSecurityStore } from "@/store/security-store";
@@ -41,6 +44,8 @@ function NavIcon({ name, className }: { name: RouteManifestEntry["icon"]; classN
   switch (name) {
     case "sparkles":
       return <Sparkles className={className} />;
+    case "tasks":
+      return <LayoutDashboard className={className} />;
     case "search":
       return <Search className={className} />;
     case "refresh":
@@ -66,10 +71,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const theme = useUiStore((s) => s.theme);
   const sidebarCollapsed = useUiStore((s) => s.sidebarCollapsed);
   const mobileMenuOpen = useUiStore((s) => s.mobileMenuOpen);
+  const taskOsEnabled = useUiStore((s) => s.taskOsEnabled);
+  const setTaskOsEnabled = useUiStore((s) => s.setTaskOsEnabled);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const setMobileMenuOpen = useUiStore((s) => s.setMobileMenuOpen);
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
+
+  const taskCapsQuery = useTaskCapabilities();
+  const backendTaskSupported = taskCapsQuery.data?.enabled !== false;
+  const effectiveTaskOs = mounted && backendTaskSupported && taskOsEnabled;
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("vespa-task-os-enabled");
+      if (saved === "0") setTaskOsEnabled(false);
+      else if (saved === "1") setTaskOsEnabled(true);
+    } catch {
+      // ignore
+    }
+  }, [setTaskOsEnabled]);
+
+  const handleModeSwitch = (nextTaskOs: boolean) => {
+    setTaskOsEnabled(nextTaskOs);
+    if (!nextTaskOs && pathname.startsWith("/tasks")) {
+      router.push("/");
+    }
+  };
+
+  const visibleRoutes = ROUTE_MANIFEST.filter(
+    (item) => !item.requiresTaskOs || effectiveTaskOs
+  );
 
   const sessions = useChatStore((s) => s.sessions);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
@@ -206,7 +238,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Navigation Links */}
         <nav className="shrink-0 space-y-0.5 px-2 pb-2">
-          {ROUTE_MANIFEST.map((item) => {
+          {visibleRoutes.map((item) => {
             const active =
               item.path === "/" ? pathname === "/" : pathname.startsWith(item.path);
             const showSyncBadge = item.path === "/sync" && unsynced > 0;
@@ -369,6 +401,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Switchable Demo-Safe Workspace Mode Toggle (Classic RAG <-> AI Task OS) */}
+            {mounted && backendTaskSupported ? (
+              <div
+                role="group"
+                aria-label="Workspace mode switch"
+                className="hidden items-center rounded-lg border border-border bg-surface p-0.5 text-[11px] md:inline-flex"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleModeSwitch(false)}
+                  className={cn(
+                    "rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                    !taskOsEnabled
+                      ? "bg-surface-elevated text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  RAG Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeSwitch(true)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                    taskOsEnabled
+                      ? "bg-accent text-accent-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Sparkles className="h-2.5 w-2.5" />
+                  Task OS
+                </button>
+              </div>
+            ) : null}
+
             {/* Compact SG Multi-Select + User Switcher */}
             <SecurityGroupSelector align="right" />
             <MockUserSwitcher />
@@ -424,6 +491,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {children}
         </main>
+        {effectiveTaskOs ? <TaskInspectorDrawer /> : null}
       </div>
     </div>
   );

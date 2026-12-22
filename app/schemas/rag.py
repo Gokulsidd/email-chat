@@ -82,6 +82,10 @@ class RagChatRequest(BaseModel):
     )
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=20)
     previous_citations: list[PriorCitationRef] = Field(default_factory=list, max_length=20)
+    enable_task_tools: bool = Field(
+        default=False,
+        description="Opt-in switch enabling AI Task Management OS tools & inline Generative UI blocks.",
+    )
 
 
 class AgentTraceStep(BaseModel):
@@ -102,4 +106,5 @@ class RagChatResponse(BaseModel):
     model_used: str
     citations: list[RagContextItem]
     agent_trace: list[AgentTraceStep]
+    ui_blocks: list[dict[str, Any]] = Field(default_factory=list)
     total_latency_ms: float

@@ -13,6 +13,12 @@ interface UiState {
   searchMode: SearchMode;
   selectedSources: readonly RagSourceType[];
   attachmentsOnly: boolean;
+  /** Switchable AI Task Management OS mode (false = exact Classic RAG main behavior). */
+  taskOsEnabled: boolean;
+  /** Shared Task Inspector drawer key openable from both Chat (/) and Dashboard (/tasks). */
+  selectedTaskKey: string | null;
+  /** One-shot prompt dispatched from /tasks Dashboard into / Agentic Chat. */
+  pendingTaskPrompt: string | null;
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
   toggleSidebar: () => void;
@@ -22,6 +28,11 @@ interface UiState {
   setSelectedSources: (sources: readonly RagSourceType[]) => void;
   toggleSource: (source: RagSourceType) => void;
   setAttachmentsOnly: (val: boolean) => void;
+  setTaskOsEnabled: (val: boolean) => void;
+  toggleTaskOs: () => void;
+  openTaskInspector: (taskKey: string) => void;
+  closeTaskInspector: () => void;
+  setPendingTaskPrompt: (prompt: string | null) => void;
 }
 
 const DEFAULT_SOURCES: readonly RagSourceType[] = Object.freeze(["email", "doc"]);
@@ -36,6 +47,9 @@ export const useUiStore = create<UiState>()(
       searchMode: "hybrid",
       selectedSources: DEFAULT_SOURCES,
       attachmentsOnly: false,
+      taskOsEnabled: true,
+      selectedTaskKey: null,
+      pendingTaskPrompt: null,
 
       setTheme: (theme) => set({ theme }, false, "ui/setTheme"),
       toggleTheme: () =>
@@ -70,6 +84,38 @@ export const useUiStore = create<UiState>()(
         }, false, "ui/toggleSource"),
       setAttachmentsOnly: (attachmentsOnly) =>
         set({ attachmentsOnly }, false, "ui/setAttachmentsOnly"),
+      setTaskOsEnabled: (taskOsEnabled) => {
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem("vespa-task-os-enabled", taskOsEnabled ? "1" : "0");
+          } catch {
+            // ignore storage errors
+          }
+        }
+        set({ taskOsEnabled, selectedTaskKey: taskOsEnabled ? undefined : null }, false, "ui/setTaskOsEnabled");
+      },
+      toggleTaskOs: () =>
+        set(
+          (s) => {
+            const next = !s.taskOsEnabled;
+            if (typeof window !== "undefined") {
+              try {
+                window.localStorage.setItem("vespa-task-os-enabled", next ? "1" : "0");
+              } catch {
+                // ignore
+              }
+            }
+            return { taskOsEnabled: next, selectedTaskKey: next ? s.selectedTaskKey : null };
+          },
+          false,
+          "ui/toggleTaskOs"
+        ),
+      openTaskInspector: (taskKey) =>
+        set({ selectedTaskKey: taskKey }, false, "ui/openTaskInspector"),
+      closeTaskInspector: () =>
+        set({ selectedTaskKey: null }, false, "ui/closeTaskInspector"),
+      setPendingTaskPrompt: (pendingTaskPrompt) =>
+        set({ pendingTaskPrompt }, false, "ui/setPendingTaskPrompt"),
     }),
     {
       name: "vespa-ui-store",

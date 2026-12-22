@@ -4,12 +4,14 @@ import {
   adaptRagChatResponse,
   adaptRagRetrieveResponse,
   adaptTraceStep,
+  adaptUiBlock,
 } from "@/services/adapters/rag-adapter";
 import type {
   AgentTraceStep,
   RagChatResult,
   RagCitation,
   RagRetrieveResult,
+  UiBlockPayload,
 } from "@/services/adapters/types";
 import { getHttpClient } from "@/services/http/client-pool";
 import { useSecurityStore } from "@/store/security-store";
@@ -24,6 +26,7 @@ export interface RagStreamHandlers {
   onStatus?: (status: RagStreamStatusEvent) => void;
   onTrace?: (step: AgentTraceStep) => void;
   onCitations?: (citations: RagCitation[]) => void;
+  onUiBlock?: (block: UiBlockPayload) => void;
   onToken?: (delta: string) => void;
   onDone?: (result: RagChatResult) => void;
   onError?: (message: string) => void;
@@ -58,6 +61,7 @@ export interface RagChatParams {
   securityGroupIds?: readonly string[];
   history?: RagHistoryTurn[];
   previousCitations?: PriorCitationInput[];
+  enableTaskTools?: boolean;
 }
 
 export interface RagRetrieveParams {
@@ -107,6 +111,7 @@ export const ragApi = {
           title: c.title,
           sender: c.sender ?? undefined,
         })),
+        enable_task_tools: Boolean(params.enableTaskTools),
       },
       { signal }
     );
@@ -143,6 +148,7 @@ export const ragApi = {
         title: c.title,
         sender: c.sender ?? undefined,
       })),
+      enable_task_tools: Boolean(params.enableTaskTools),
     };
 
     const activeMockUser = useSecurityStore.getState().activeMockUser;
@@ -209,6 +215,8 @@ export const ragApi = {
           ? (parsed.citations as Record<string, unknown>[]).map((c) => adaptCitation(c))
           : [];
         handlers.onCitations?.(list);
+      } else if (eventType === "ui_block") {
+        handlers.onUiBlock?.(adaptUiBlock(parsed));
       } else if (eventType === "token") {
         const delta = typeof parsed.delta === "string" ? parsed.delta : "";
         if (delta) handlers.onToken?.(delta);

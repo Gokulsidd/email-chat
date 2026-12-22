@@ -3,9 +3,10 @@ export interface RouteManifestEntry {
   readonly label: string;
   readonly shortLabel: string;
   readonly description: string;
-  readonly icon: "sparkles" | "search" | "refresh" | "cpu" | "plug" | "activity";
+  readonly icon: "sparkles" | "tasks" | "search" | "refresh" | "cpu" | "plug" | "activity";
   readonly phase: string;
   readonly ready: boolean;
+  readonly requiresTaskOs?: boolean;
 }
 
 /** Single source of truth for route navigation, shell visibility, and phase status. */
@@ -18,6 +19,16 @@ export const ROUTE_MANIFEST: readonly RouteManifestEntry[] = Object.freeze([
     icon: "sparkles",
     phase: "UI Phase 2",
     ready: true,
+  },
+  {
+    path: "/tasks",
+    label: "Task Dashboard",
+    shortLabel: "Tasks",
+    description: "Executive AI Task Management analytics, SLA radar, queues & email handoffs",
+    icon: "tasks",
+    phase: "Task OS",
+    ready: true,
+    requiresTaskOs: true,
   },
   {
     path: "/explorer",

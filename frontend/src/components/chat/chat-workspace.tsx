@@ -18,6 +18,7 @@ import { ChatComposer, type ChatFilterOverrides } from "@/components/chat/chat-c
 import { CitationMarkdown } from "@/components/chat/citation-markdown";
 import { EvidenceDrawer } from "@/components/chat/evidence-drawer";
 import { ErrorBanner } from "@/components/shared/error-banner";
+import { GenerativeUiRenderer } from "@/components/tasks/generative-ui-renderer";
 import { useEmailStats } from "@/hooks/use-health-summary";
 import { useSecurityMe } from "@/hooks/use-security";
 import { copyTextSafely } from "@/lib/security-utils";
@@ -26,6 +27,25 @@ import { ragApi } from "@/services/domains/rag.api";
 import { EMPTY_MESSAGES, useChatStore } from "@/store/chat-store";
 import { useSecurityStore } from "@/store/security-store";
 import { useUiStore } from "@/store/ui-store";
+
+const TASK_OS_QUICK_PROMPTS = [
+  {
+    tag: "Dashboard",
+    prompt: "Show me the live Task Management overview dashboard with KPIs, team workload, and overdue bottlenecks.",
+  },
+  {
+    tag: "AI Triage",
+    prompt: "Run AI bulk triage on the unassigned email tasks and recommend workload-balanced assignees.",
+  },
+  {
+    tag: "Smart Handoff",
+    prompt: "Inspect TSK-1003 and propose a smart handoff to Gokul on UI Dev Team with Waiting For Confirmation status.",
+  },
+  {
+    tag: "SLA & Reply",
+    prompt: "Show all SLA-breached Critical & High priority tasks and draft an urgent update reply for TSK-1001.",
+  },
+] as const;
 
 const QUICK_PROMPTS = [
   {
@@ -65,6 +85,9 @@ export function ChatWorkspace() {
   const searchMode = useUiStore((s) => s.searchMode);
   const selectedSources = useUiStore((s) => s.selectedSources);
   const attachmentsOnly = useUiStore((s) => s.attachmentsOnly);
+  const taskOsEnabled = useUiStore((s) => s.taskOsEnabled);
+  const pendingTaskPrompt = useUiStore((s) => s.pendingTaskPrompt);
+  const setPendingTaskPrompt = useUiStore((s) => s.setPendingTaskPrompt);
 
   const sessions = useChatStore((s) => s.sessions);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
@@ -74,6 +97,7 @@ export function ChatWorkspace() {
   const updateStreamStatus = useChatStore((s) => s.updateStreamStatus);
   const appendStreamTrace = useChatStore((s) => s.appendStreamTrace);
   const setStreamCitations = useChatStore((s) => s.setStreamCitations);
+  const appendStreamUiBlock = useChatStore((s) => s.appendStreamUiBlock);
   const appendStreamToken = useChatStore((s) => s.appendStreamToken);
   const finalizeAssistantStream = useChatStore((s) => s.finalizeAssistantStream);
   const abortAssistantStream = useChatStore((s) => s.abortAssistantStream);
@@ -159,11 +183,13 @@ export function ChatWorkspace() {
           securityGroupIds: selectedSgSlugs,
           history: priorHistory,
           previousCitations: priorCitations,
+          enableTaskTools: taskOsEnabled,
         },
         {
           onStatus: (st) => updateStreamStatus(sessionId, assistantMsgId, st.label),
           onTrace: (step) => appendStreamTrace(sessionId, assistantMsgId, step),
           onCitations: (cits) => setStreamCitations(sessionId, assistantMsgId, cits),
+          onUiBlock: (block) => appendStreamUiBlock(sessionId, assistantMsgId, block),
           onToken: (delta) => appendStreamToken(sessionId, assistantMsgId, delta),
           onDone: (res) => {
             finalized = true;
@@ -204,6 +230,18 @@ export function ChatWorkspace() {
   const totalEmailsLabel =
     mounted && statsQuery.data ? `${formatNumber(statsQuery.data.totalEmails)} emails` : "workspace";
 
+  // Auto-dispatch prompts sent from the /tasks Executive Dashboard or Split Inspector
+  useEffect(() => {
+    if (mounted && pendingTaskPrompt && !isStreaming && selectedSgSlugs.length > 0) {
+      const q = pendingTaskPrompt;
+      setPendingTaskPrompt(null);
+      void handleSend(q);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mounted, pendingTaskPrompt, isStreaming, selectedSgSlugs.length]);
+
+  const activeQuickPrompts = mounted && taskOsEnabled ? TASK_OS_QUICK_PROMPTS : QUICK_PROMPTS;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {/* Scrollable Thread / Empty Viewport */}
@@ -213,18 +251,20 @@ export function ChatWorkspace() {
             <div className="animate-enter space-y-6">
               <div className="space-y-1.5">
                 <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-                  Enterprise Knowledge Assistant
+                  {mounted && taskOsEnabled
+                    ? "Enterprise Knowledge & AI Task OS"
+                    : "Enterprise Knowledge Assistant"}
                 </h1>
                 <p className="font-mono text-xs tabular-nums text-muted-foreground">
                   {!mounted || statsQuery.isPending
                     ? "Connecting to Vespa + PostgreSQL..."
-                    : `${formatNumber(statsQuery.data?.totalEmails ?? 0)} emails · ${formatNumber(statsQuery.data?.vespaSynced ?? 0)} synced · ${formatNumber(statsQuery.data?.totalAttachments ?? 0)} attachments · 768d bfloat16`}
+                    : `${formatNumber(statsQuery.data?.totalEmails ?? 0)} emails · ${formatNumber(statsQuery.data?.vespaSynced ?? 0)} synced · ${formatNumber(statsQuery.data?.totalAttachments ?? 0)} attachments · 768d bfloat16${taskOsEnabled ? " · Task OS Active" : ""}`}
                 </p>
               </div>
 
               {/* Minimal 1-Line Prompt Rows (IDE Style) */}
               <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
-                {QUICK_PROMPTS.map((item) => (
+                {activeQuickPrompts.map((item) => (
                   <button
                     key={item.tag}
                     type="button"
@@ -342,6 +382,14 @@ export function ChatWorkspace() {
                           <p className="font-mono text-xs text-muted-foreground">
                             Generation stopped before answer started.
                           </p>
+                        ) : null}
+
+                        {/* Inline Generative UI Widgets (Analytics, Task Tables, Approval Diffs, Triage, Replies) */}
+                        {msg.uiBlocks && msg.uiBlocks.length > 0 ? (
+                          <GenerativeUiRenderer
+                            blocks={msg.uiBlocks}
+                            onAskFollowUp={(q) => void handleSend(q)}
+                          />
                         ) : null}
 
                         {/* Compact Horizontal Source Pills Strip */}

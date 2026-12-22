@@ -59,6 +59,18 @@ interface SlashCommandItem {
   icon: "user" | "calendar" | "paperclip" | "mail" | "doc" | "mode" | "nav" | "terminal";
 }
 
+const TASK_SLASH_COMMANDS: readonly SlashCommandItem[] = [
+  { id: "briefing", command: "/briefing", hint: "", description: "Executive daily cockpit: My Open Tasks + SLA risks", icon: "terminal" },
+  { id: "dashboard", command: "/dashboard", hint: "", description: "Render interactive Task KPIs & charts inline", icon: "terminal" },
+  { id: "my-tasks", command: "/my-tasks", hint: "", description: "List tasks assigned to current user", icon: "user" },
+  { id: "overdue", command: "/overdue", hint: "", description: "Show SLA-breached & overdue tasks by age", icon: "calendar" },
+  { id: "unassigned", command: "/unassigned", hint: "", description: "View unassigned email task queue", icon: "mail" },
+  { id: "triage", command: "/triage", hint: "", description: "AI bulk-triage unassigned tasks with load balancing", icon: "mode" },
+  { id: "handoff", command: "/handoff", hint: "<TSK-id>", description: "Smart handoff a task with AI summary & approval diff", icon: "user" },
+  { id: "escalate", command: "/escalate", hint: "", description: "Find critical SLA breaches & propose escalation", icon: "terminal" },
+  { id: "tasks-page", command: "/tasks", hint: "", description: "Open full visual Executive Task Dashboard", icon: "nav" },
+];
+
 const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   { id: "sender", command: "/sender", hint: "<name>", description: "Filter emails by sender", icon: "user" },
   { id: "to", command: "/to", hint: "<name>", description: "Filter emails by recipient", icon: "user" },
@@ -83,9 +95,24 @@ interface MentionItem {
   id: string;
   label: string;
   detail: string;
-  kind: "source" | "connector" | "contact" | "flag";
+  kind: "source" | "connector" | "contact" | "flag" | "insert";
   value: string;
 }
+
+const TASK_MENTION_ITEMS: readonly MentionItem[] = [
+  { id: "dept-accounting", label: "@Accounting", detail: "Department: Accounting & Billing", kind: "insert", value: "Accounting department " },
+  { id: "dept-payments", label: "@PaymentTeams", detail: "Department: Payment Teams & Treasury", kind: "insert", value: "Payment Teams department " },
+  { id: "dept-issuespc", label: "@IssuesPC", detail: "Department: Production Incidents", kind: "insert", value: "IssuesPC department " },
+  { id: "dept-issuescr", label: "@Issues_CR", detail: "Department: Change Requests", kind: "insert", value: "Issues_CR department " },
+  { id: "team-uidev", label: "@UIDev", detail: "Team: UI Dev Team", kind: "insert", value: "UI Dev Team " },
+  { id: "team-qa", label: "@QATeam", detail: "Team: QA Testing Team", kind: "insert", value: "QA Testing Team " },
+  { id: "team-devops", label: "@DevOps", detail: "Team: DevOps & SRE", kind: "insert", value: "DevOps team " },
+  { id: "tsk-1001", label: "@TSK-1001", detail: "Critical: $485k Wire Batch #WR-4491 Cutoff", kind: "insert", value: "TSK-1001 " },
+  { id: "tsk-1003", label: "@TSK-1003", detail: "Kavitha Accounting Reply Sync Audit", kind: "insert", value: "TSK-1003 " },
+  { id: "tsk-1004", label: "@TSK-1004", detail: "Corient $62.4k Fee Variance Discrepancy", kind: "insert", value: "TSK-1004 " },
+  { id: "tsk-1005", label: "@TSK-1005", detail: "Meridian Bank Change & MSA Compliance", kind: "insert", value: "TSK-1005 " },
+  { id: "tsk-1006", label: "@TSK-1006", detail: "CR-412 Vanguardia Automated Document Pack", kind: "insert", value: "TSK-1006 " },
+];
 
 const MENTION_ITEMS: readonly MentionItem[] = [
   { id: "emails", label: "@emails", detail: "Scope to all indexed emails", kind: "source", value: "email" },
@@ -154,6 +181,7 @@ export function ChatComposer({
   const setSelectedSources = useUiStore((s) => s.setSelectedSources);
   const attachmentsOnly = useUiStore((s) => s.attachmentsOnly);
   const setAttachmentsOnly = useUiStore((s) => s.setAttachmentsOnly);
+  const taskOsEnabled = useUiStore((s) => s.taskOsEnabled);
   const createSession = useChatStore((s) => s.createSession);
 
   const accessibleCollections = useAccessibleCollections();
@@ -204,23 +232,33 @@ export function ChatComposer({
     return m ? m[1].toLowerCase() : null;
   }, [text, slashQuery]);
 
+  const availableSlashCommands = useMemo(
+    () => (taskOsEnabled ? [...TASK_SLASH_COMMANDS, ...SLASH_COMMANDS] : [...SLASH_COMMANDS]),
+    [taskOsEnabled]
+  );
+
+  const availableMentionItems = useMemo(
+    () => (taskOsEnabled ? [...TASK_MENTION_ITEMS, ...MENTION_ITEMS] : [...MENTION_ITEMS]),
+    [taskOsEnabled]
+  );
+
   const filteredSlash = useMemo(() => {
     if (slashQuery === null) return [];
-    return SLASH_COMMANDS.filter(
+    return availableSlashCommands.filter(
       (c) =>
         c.command.slice(1).includes(slashQuery) ||
         c.description.toLowerCase().includes(slashQuery)
     );
-  }, [slashQuery]);
+  }, [slashQuery, availableSlashCommands]);
 
   const filteredMentions = useMemo(() => {
     if (mentionMatch === null) return [];
-    return MENTION_ITEMS.filter(
+    return availableMentionItems.filter(
       (m) =>
         m.label.slice(1).toLowerCase().includes(mentionMatch) ||
         m.detail.toLowerCase().includes(mentionMatch)
     );
-  }, [mentionMatch]);
+  }, [mentionMatch, availableMentionItems]);
 
   const activeMenu: "slash" | "mention" | null =
     filteredSlash.length > 0 ? "slash" : filteredMentions.length > 0 ? "mention" : null;
@@ -286,6 +324,33 @@ export function ChatComposer({
       case "bm25":
         setSearchMode(item.id);
         break;
+      case "briefing":
+        onSend("Give me my executive daily task briefing: show the task analytics overview and my open / SLA-breached tasks.", {});
+        break;
+      case "dashboard":
+        onSend("Show me the live Task Management overview dashboard with KPIs and charts across all departments.", {});
+        break;
+      case "my-tasks":
+        onSend("Show my open tasks assigned to me with priority and SLA status.", {});
+        break;
+      case "overdue":
+        onSend("Show all overdue and SLA-breached tasks grouped by urgency.", {});
+        break;
+      case "unassigned":
+        onSend("List all unassigned email tasks waiting to be routed.", {});
+        break;
+      case "triage":
+        onSend("Run AI bulk triage on the unassigned email tasks and recommend workload-balanced assignees and priorities.", {});
+        break;
+      case "handoff":
+        setText("Hand off TSK-1003 to Gokul on UI Dev Team with status waiting_confirmation and summarize what was completed.");
+        break;
+      case "escalate":
+        onSend("Find all Critical or High-priority SLA-breached tasks and propose an escalation update for the most urgent one.", {});
+        break;
+      case "tasks-page":
+        router.push("/tasks");
+        break;
       case "stats":
         onSend("How many emails, attachments, and documents are currently indexed?", {});
         break;
@@ -316,7 +381,9 @@ export function ChatComposer({
       match.startsWith(" ") ? " " : ""
     );
     setText(stripped);
-    if (item.kind === "source") {
+    if (item.kind === "insert") {
+      setText(stripped + item.value);
+    } else if (item.kind === "source") {
       setSelectedSources([item.value as "email" | "doc"]);
     } else if (item.kind === "connector") {
       setDocSource(item.value);
@@ -362,7 +429,7 @@ export function ChatComposer({
         if (textareaRef.current) textareaRef.current.style.height = "auto";
         return;
       }
-      const exact = SLASH_COMMANDS.find((c) => c.command === trimmed.toLowerCase());
+      const exact = availableSlashCommands.find((c) => c.command === trimmed.toLowerCase());
       if (exact) {
         applySlashCommand(exact);
         return;

@@ -6,6 +6,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   Activity,
   Cpu,
+  LayoutDashboard,
   MessageSquare,
   Moon,
   Plug,
@@ -39,6 +40,8 @@ export function CommandPalette() {
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const theme = useUiStore((s) => s.theme);
   const toggleTheme = useUiStore((s) => s.toggleTheme);
+  const taskOsEnabled = useUiStore((s) => s.taskOsEnabled);
+  const toggleTaskOs = useUiStore((s) => s.toggleTaskOs);
 
   const sessions = useChatStore((s) => s.sessions);
   const createSession = useChatStore((s) => s.createSession);
@@ -87,7 +90,18 @@ export function CommandPalette() {
           setOpen(false);
         },
       },
-      ...ROUTE_MANIFEST.map((r) => ({
+      {
+        id: "toggle-task-os",
+        group: "Actions",
+        label: taskOsEnabled ? "Switch to RAG Only mode" : "Enable AI Task OS mode",
+        hint: "Workspace",
+        icon: <Sparkles className="h-3.5 w-3.5" />,
+        onSelect: () => {
+          toggleTaskOs();
+          setOpen(false);
+        },
+      },
+      ...ROUTE_MANIFEST.filter((r) => !r.requiresTaskOs || taskOsEnabled).map((r) => ({
         id: `nav-${r.path}`,
         group: "Navigation" as const,
         label: r.label,
@@ -95,6 +109,8 @@ export function CommandPalette() {
         icon:
           r.icon === "sparkles" ? (
             <Sparkles className="h-3.5 w-3.5" />
+          ) : r.icon === "tasks" ? (
+            <LayoutDashboard className="h-3.5 w-3.5" />
           ) : r.icon === "search" ? (
             <Search className="h-3.5 w-3.5" />
           ) : r.icon === "refresh" ? (
@@ -133,7 +149,18 @@ export function CommandPalette() {
         i.group.toLowerCase().includes(q) ||
         (i.hint?.toLowerCase().includes(q) ?? false)
     );
-  }, [query, theme, sessions, createSession, selectSession, toggleTheme, router, setOpen]);
+  }, [
+    query,
+    theme,
+    sessions,
+    createSession,
+    selectSession,
+    toggleTheme,
+    taskOsEnabled,
+    toggleTaskOs,
+    router,
+    setOpen,
+  ]);
 
   useEffect(() => {
     setActiveIdx(0);

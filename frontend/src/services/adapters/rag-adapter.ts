@@ -4,6 +4,8 @@ import type {
   RagChatResult,
   RagCitation,
   RagRetrieveResult,
+  UiBlockPayload,
+  UiBlockType,
 } from "@/services/adapters/types";
 
 interface RawCitation {
@@ -62,6 +64,18 @@ export function adaptTraceStep(raw: RawTraceStep): AgentTraceStep {
   };
 }
 
+export function adaptUiBlock(raw: Record<string, unknown>): UiBlockPayload {
+  return {
+    id: String(raw.id ?? `uib-${Date.now()}`),
+    type: String(raw.type ?? "task_table") as UiBlockType,
+    title: String(raw.title ?? "Interactive Result"),
+    data:
+      raw.data && typeof raw.data === "object"
+        ? (raw.data as Record<string, unknown>)
+        : {},
+  };
+}
+
 export function adaptRagChatResponse(raw: Record<string, unknown>): RagChatResult {
   return {
     question: String(raw.question ?? ""),
@@ -73,6 +87,9 @@ export function adaptRagChatResponse(raw: Record<string, unknown>): RagChatResul
       : [],
     agentTrace: Array.isArray(raw.agent_trace)
       ? (raw.agent_trace as RawTraceStep[]).map(adaptTraceStep)
+      : [],
+    uiBlocks: Array.isArray(raw.ui_blocks)
+      ? (raw.ui_blocks as Record<string, unknown>[]).map(adaptUiBlock)
       : [],
     totalLatencyMs: Number(raw.total_latency_ms ?? 0),
   };

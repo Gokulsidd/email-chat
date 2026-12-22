@@ -28,6 +28,8 @@ async def init_db(max_retries: int = 5, retry_delay_seconds: float = 1.5) -> Non
     """Ensure database tables exist on startup with short retry protection."""
     # Import models so SQLAlchemy metadata is populated before create_all.
     import app.db.models  # noqa: F401
+    if settings.enable_task_management:
+        import app.db.task_models  # noqa: F401
 
     last_error: Exception | None = None
     for attempt in range(1, max_retries + 1):

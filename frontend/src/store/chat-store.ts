@@ -6,6 +6,7 @@ import type {
   AgentTraceStep,
   RagChatResult,
   RagCitation,
+  UiBlockPayload,
 } from "@/services/adapters/types";
 import { useSecurityStore } from "@/store/security-store";
 
@@ -20,6 +21,7 @@ export interface ChatMessage {
   readonly totalLatencyMs?: number;
   readonly citations?: readonly RagCitation[];
   readonly agentTrace?: readonly AgentTraceStep[];
+  readonly uiBlocks?: readonly UiBlockPayload[];
   readonly isStreaming?: boolean;
   readonly liveStatus?: string | null;
   readonly stoppedByUser?: boolean;
@@ -65,6 +67,7 @@ interface ChatState {
     messageId: string,
     citations: readonly RagCitation[]
   ) => void;
+  appendStreamUiBlock: (sessionId: string, messageId: string, block: UiBlockPayload) => void;
   appendStreamToken: (sessionId: string, messageId: string, delta: string) => void;
   finalizeAssistantStream: (sessionId: string, messageId: string, result: RagChatResult) => void;
   abortAssistantStream: (sessionId: string, messageId: string, elapsedMs: number) => void;
@@ -198,6 +201,7 @@ export const useChatStore = create<ChatState>()(
           totalLatencyMs: result.totalLatencyMs,
           citations: result.citations,
           agentTrace: result.agentTrace,
+          uiBlocks: result.uiBlocks ?? Object.freeze([]),
         };
         set(
           (s) => ({
@@ -224,6 +228,7 @@ export const useChatStore = create<ChatState>()(
           createdAt: new Date().toISOString(),
           citations: Object.freeze([]),
           agentTrace: Object.freeze([]),
+          uiBlocks: Object.freeze([]),
           isStreaming: true,
           liveStatus: `Initializing agent (${mode.toUpperCase()})...`,
         };
@@ -319,6 +324,32 @@ export const useChatStore = create<ChatState>()(
         );
       },
 
+      appendStreamUiBlock: (sessionId, messageId, block) => {
+        set(
+          (s) => ({
+            sessions: Object.freeze(
+              s.sessions.map((sess) =>
+                sess.id !== sessionId
+                  ? sess
+                  : {
+                      ...sess,
+                      messages: Object.freeze(
+                        sess.messages.map((m) => {
+                          if (m.id !== messageId) return m;
+                          const prev = m.uiBlocks ?? [];
+                          if (prev.some((b) => b.id === block.id)) return m;
+                          return { ...m, uiBlocks: Object.freeze([...prev, block]) };
+                        })
+                      ),
+                    }
+              )
+            ),
+          }),
+          false,
+          "chat/appendStreamUiBlock"
+        );
+      },
+
       appendStreamToken: (sessionId, messageId, delta) => {
         set(
           (s) => ({
@@ -362,6 +393,10 @@ export const useChatStore = create<ChatState>()(
                                 totalLatencyMs: result.totalLatencyMs,
                                 citations: result.citations,
                                 agentTrace: result.agentTrace,
+                                uiBlocks:
+                                  result.uiBlocks && result.uiBlocks.length > 0
+                                    ? Object.freeze([...result.uiBlocks])
+                                    : m.uiBlocks,
                                 isStreaming: false,
                                 liveStatus: null,
                               }

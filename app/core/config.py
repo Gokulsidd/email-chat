@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     auth_mode: str = "mock"  # mock | oidc
     security_enforce_acls: bool = True
 
+    # Switchable AI Task Management OS (demo-safe additive module; set False to disable completely)
+    enable_task_management: bool = True
+
     # Enterprise connector credentials (optional — enables live Graph/Laserfiche polling)
     ms_graph_tenant_id: str | None = None
     ms_graph_client_id: str | None = None

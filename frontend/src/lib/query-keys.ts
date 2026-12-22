@@ -31,4 +31,16 @@ export const queryKeys = {
     mockUsers: () => [...queryKeys.security.all, "mock-users"] as const,
     me: (username: string) => [...queryKeys.security.all, "me", username] as const,
   },
+  tasks: {
+    all: ["tasks"] as const,
+    capabilities: () => [...queryKeys.tasks.all, "capabilities"] as const,
+    analytics: (user: string, params: Record<string, unknown>) =>
+      [...queryKeys.tasks.all, "analytics", user, params] as const,
+    list: (user: string, params: Record<string, unknown>) =>
+      [...queryKeys.tasks.all, "list", user, params] as const,
+    detail: (user: string, taskRef: string) =>
+      [...queryKeys.tasks.all, "detail", user, taskRef] as const,
+    linkableDocs: (user: string, q: string) =>
+      [...queryKeys.tasks.all, "linkable-docs", user, q] as const,
+  },
 } as const;

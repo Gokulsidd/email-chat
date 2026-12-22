@@ -139,6 +139,22 @@ def _describe_tool_status(tool_calls: list[dict[str, Any]]) -> str:
             parts.append(f"Reading full records ({', '.join(ids)})" if ids else "Reading full records from PostgreSQL")
         elif name == "get_corpus_stats":
             parts.append("Checking live PostgreSQL & Vespa inventory")
+        elif name == "get_task_analytics":
+            parts.append("Computing live Task KPIs & analytics charts")
+        elif name == "query_tasks":
+            parts.append("Querying enterprise tasks & SLA status")
+        elif name == "get_task_detail":
+            parts.append(f"Loading task {args.get('task_key', '')} email thread & history")
+        elif name in ("propose_task_handoff", "propose_task_update"):
+            parts.append(f"Preparing Approval Diff Card for {args.get('task_key', 'task')}")
+        elif name == "propose_bulk_triage":
+            parts.append("Running AI workload-balanced bulk triage")
+        elif name == "propose_subtasks":
+            parts.append(f"Planning multi-team sub-tasks for {args.get('parent_task_key', 'task')}")
+        elif name == "propose_link_document":
+            parts.append("Matching Enterprise Document Pack files")
+        elif name == "draft_task_reply":
+            parts.append(f"Drafting grounded reply for {args.get('task_key', 'task')}")
         else:
             parts.append(f"Running {name}")
     return " · ".join(parts) + "..." if parts else "Running retrieval tools..."
@@ -162,6 +178,13 @@ async def run_langgraph_agent(
 
     ctx = AgentRunContext(req=req, db=db, security=security, on_event=on_event)
     tools = build_agent_tools(ctx)
+    task_mode_active = bool(settings.enable_task_management and req.enable_task_tools)
+    task_addendum = ""
+    if task_mode_active:
+        from app.agent.task_tools import TASK_OS_SYSTEM_ADDENDUM, build_task_agent_tools
+
+        tools = [*tools, *build_task_agent_tools(ctx)]
+        task_addendum = TASK_OS_SYSTEM_ADDENDUM
     tool_map = {t.name: t for t in tools}
     llm_with_tools = llm.bind_tools(tools)
 
@@ -375,6 +398,7 @@ async def run_langgraph_agent(
         content=SYSTEM_PROMPT_TEMPLATE.format(
             prior_context_block=_build_prior_context_block(req, security)
         )
+        + task_addendum
     )
     initial_messages: list[BaseMessage] = [system_msg]
     for turn in req.history[-8:]:
@@ -406,5 +430,6 @@ async def run_langgraph_agent(
         model_used=model_name,
         citations=ctx.collected_citations,
         agent_trace=ctx.trace,
+        ui_blocks=ctx.ui_blocks,
         total_latency_ms=total_ms,
     )

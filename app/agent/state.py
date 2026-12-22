@@ -29,6 +29,7 @@ class AgentRunContext:
     on_event: Callable[[str, dict[str, Any]], None] | None = None
     trace: list[AgentTraceStep] = field(default_factory=list)
     collected_citations: list[RagContextItem] = field(default_factory=list)
+    ui_blocks: list[dict[str, Any]] = field(default_factory=list)
     _citation_index: dict[tuple[str, str], RagContextItem] = field(default_factory=dict)
     _step_counter: int = 0
 
@@ -38,6 +39,17 @@ class AgentRunContext:
                 self.on_event(event_type, data)
             except Exception:
                 pass
+
+    def emit_ui_block(self, block_type: str, title: str, data: dict[str, Any]) -> dict[str, Any]:
+        block = {
+            "id": f"uib-{len(self.ui_blocks) + 1}",
+            "type": block_type,
+            "title": title,
+            "data": data,
+        }
+        self.ui_blocks.append(block)
+        self.emit("ui_block", block)
+        return block
 
     def add_trace(
         self,
