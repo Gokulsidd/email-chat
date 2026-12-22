@@ -12,7 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Document, Email, EmailAttachment
+from app.db.models import (
+    Collection,
+    Document,
+    DocumentCollection,
+    Email,
+    EmailAttachment,
+    EmailCollection,
+)
 from app.schemas.connector import (
     ConnectorIngestRequest,
     ConnectorIngestResponse,
@@ -22,7 +29,34 @@ from app.schemas.connector import (
 )
 from app.services.enron import parse_enron_row
 from app.services.extractors import chunk_text, extract_text_from_bytes
+from app.services.security_acls import compute_document_acls_batch, compute_email_acls_batch
 from app.services.vespa import VespaServiceError, vespa_client
+
+
+async def _resolve_target_collection_ids(
+    db: AsyncSession,
+    tokens: list[str] | None,
+) -> list[uuid.UUID]:
+    if not tokens:
+        return []
+    uuids: list[uuid.UUID] = []
+    slugs: list[str] = []
+    for raw in tokens:
+        tok = (raw or "").strip()
+        if not tok:
+            continue
+        try:
+            uuids.append(uuid.UUID(tok))
+        except ValueError:
+            slugs.append(tok.lower())
+    found: set[uuid.UUID] = set()
+    if uuids:
+        rows = (await db.execute(select(Collection.id).where(Collection.id.in_(uuids)))).scalars().all()
+        found.update(rows)
+    if slugs:
+        rows = (await db.execute(select(Collection.id).where(Collection.slug.in_(slugs)))).scalars().all()
+        found.update(rows)
+    return list(found)
 
 
 @dataclass(frozen=True)
@@ -157,6 +191,9 @@ async def ingest_connector_payload(
     vespa_synced = 0
     vespa_failed = 0
 
+    target_col_ids = await _resolve_target_collection_ids(db, payload.collection_ids)
+    custom_meta = payload.custom_metadata or {}
+
     docs_to_sync: list[Document] = []
     for doc_in in payload.documents:
         chunks = (
@@ -201,10 +238,34 @@ async def ingest_connector_payload(
             await db.refresh(doc_obj)
             created_ids.append(doc_obj.id)
 
+        if target_col_ids:
+            await db.execute(
+                pg_insert(DocumentCollection)
+                .values(
+                    [
+                        {
+                            "document_id": d.id,
+                            "collection_id": cid,
+                            "custom_metadata": custom_meta,
+                        }
+                        for d in docs_to_sync
+                        for cid in target_col_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
+            await db.commit()
+
         if payload.sync_to_vespa:
+            doc_acls = await compute_document_acls_batch(db, [d.id for d in docs_to_sync])
             for doc_obj in docs_to_sync:
                 try:
-                    await vespa_client.upsert_document(doc_obj)
+                    cols, sgs = doc_acls.get(doc_obj.id, ([], []))
+                    await vespa_client.upsert_document(
+                        doc_obj,
+                        security_group_ids=sgs,
+                        collection_ids=cols,
+                    )
                     doc_obj.vespa_synced = True
                     vespa_synced += 1
                 except VespaServiceError as exc:
@@ -261,6 +322,22 @@ async def ingest_connector_payload(
             )
             ingested_attachments += 1
 
+        if target_col_ids:
+            await db.execute(
+                pg_insert(EmailCollection)
+                .values(
+                    [
+                        {
+                            "email_id": inserted_id,
+                            "collection_id": cid,
+                            "custom_metadata": custom_meta,
+                        }
+                        for cid in target_col_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
+
         await db.commit()
         email_obj = await db.get(Email, inserted_id)
         if email_obj is not None:
@@ -269,9 +346,11 @@ async def ingest_connector_payload(
             ingested_emails += 1
 
     if emails_to_sync and payload.sync_to_vespa:
+        email_acls = await compute_email_acls_batch(db, [e.id for e in emails_to_sync])
         synced_ids, batch_errors = await vespa_client.upsert_emails_batch(
             emails_to_sync,
             concurrency=8,
+            acls_by_email_id=email_acls,
         )
         now = datetime.now(timezone.utc)
         for email_obj in emails_to_sync:
@@ -306,9 +385,13 @@ async def ingest_uploaded_file(
     chunk_size: int = 1200,
     chunk_overlap: int = 200,
     sync_to_vespa: bool = True,
+    collection_ids: list[str] | None = None,
+    custom_metadata: dict | None = None,
 ) -> ConnectorUploadResponse:
     sha = hashlib.sha256(data).hexdigest()
     ext = Path(filename or "").suffix.lower()
+    target_col_ids = await _resolve_target_collection_ids(db, collection_ids)
+    extra_meta = custom_metadata or {}
 
     # Handle .eml files as rich RFC-2822 emails + binary MIME attachments.
     if ext == ".eml" or (content_type or "").lower() == "message/rfc822":
@@ -348,12 +431,33 @@ async def ingest_uploaded_file(
                     metadata_json=att.metadata_json,
                 )
             )
+        if target_col_ids:
+            await db.execute(
+                pg_insert(EmailCollection)
+                .values(
+                    [
+                        {
+                            "email_id": email_obj.id,
+                            "collection_id": cid,
+                            "custom_metadata": extra_meta,
+                        }
+                        for cid in target_col_ids
+                    ]
+                )
+                .on_conflict_do_nothing()
+            )
         await db.commit()
         await db.refresh(email_obj)
 
         synced = 0
         if sync_to_vespa:
-            await vespa_client.upsert_email(email_obj)
+            email_acls = await compute_email_acls_batch(db, [email_obj.id])
+            cols, sgs = email_acls.get(email_obj.id, ([], []))
+            await vespa_client.upsert_email(
+                email_obj,
+                security_group_ids=sgs,
+                collection_ids=cols,
+            )
             email_obj.vespa_synced = True
             email_obj.vespa_synced_at = datetime.now(timezone.utc)
             await db.commit()
@@ -422,10 +526,34 @@ async def ingest_uploaded_file(
     for doc_obj in created_docs:
         await db.refresh(doc_obj)
 
+    if target_col_ids:
+        await db.execute(
+            pg_insert(DocumentCollection)
+            .values(
+                [
+                    {
+                        "document_id": d.id,
+                        "collection_id": cid,
+                        "custom_metadata": extra_meta,
+                    }
+                    for d in created_docs
+                    for cid in target_col_ids
+                ]
+            )
+            .on_conflict_do_nothing()
+        )
+        await db.commit()
+
     synced = 0
     if sync_to_vespa:
+        doc_acls = await compute_document_acls_batch(db, [d.id for d in created_docs])
         for doc_obj in created_docs:
-            await vespa_client.upsert_document(doc_obj)
+            cols, sgs = doc_acls.get(doc_obj.id, ([], []))
+            await vespa_client.upsert_document(
+                doc_obj,
+                security_group_ids=sgs,
+                collection_ids=cols,
+            )
             doc_obj.vespa_synced = True
             synced += 1
         await db.commit()

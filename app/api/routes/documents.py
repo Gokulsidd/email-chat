@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Document
+from app.core.security import SecurityContext, get_security_context
+from app.db.models import Document, DocumentCollection
 from app.db.session import get_db
 from app.schemas.document import (
     DocumentCreate,
@@ -42,10 +43,25 @@ async def list_documents(
     source: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    security: SecurityContext = Depends(get_security_context),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentListResponse:
-    base_query = select(Document)
-    count_query = select(func.count()).select_from(Document)
+    allowed_col_ids = list(security.effective_collection_ids)
+    if not allowed_col_ids:
+        return DocumentListResponse(total=0, limit=limit, offset=offset, items=[])
+
+    allowed_doc_subq = (
+        select(DocumentCollection.document_id)
+        .where(DocumentCollection.collection_id.in_(allowed_col_ids))
+        .distinct()
+        .subquery()
+    )
+    base_query = select(Document).where(Document.id.in_(select(allowed_doc_subq.c.document_id)))
+    count_query = (
+        select(func.count())
+        .select_from(Document)
+        .where(Document.id.in_(select(allowed_doc_subq.c.document_id)))
+    )
 
     if source is not None:
         base_query = base_query.where(Document.source == source)
@@ -69,10 +85,33 @@ async def list_documents(
 @router.get("/{document_id}", response_model=DocumentRead)
 async def get_document(
     document_id: UUID,
+    security: SecurityContext = Depends(get_security_context),
     db: AsyncSession = Depends(get_db),
 ) -> Document:
-    document = await db.get(Document, document_id)
+    allowed_col_ids = list(security.effective_collection_ids)
+    if not allowed_col_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: no accessible collections.",
+        )
+    document = (
+        await db.execute(
+            select(Document)
+            .join(DocumentCollection, DocumentCollection.document_id == Document.id)
+            .where(
+                Document.id == document_id,
+                DocumentCollection.collection_id.in_(allowed_col_ids),
+            )
+            .distinct()
+        )
+    ).scalar_one_or_none()
     if document is None:
+        exists = await db.scalar(select(Document.id).where(Document.id == document_id))
+        if exists is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: document is outside your active Security Groups.",
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Document not found",

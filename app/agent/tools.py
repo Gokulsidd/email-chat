@@ -13,7 +13,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.agent.state import AgentRunContext
-from app.db.models import Document, Email, EmailAttachment
+from app.db.models import (
+    Document,
+    DocumentCollection,
+    Email,
+    EmailAttachment,
+    EmailCollection,
+)
 from app.schemas.rag import RagContextItem
 from app.services.embeddings import embedding_service
 from app.services.vespa import vespa_client
@@ -213,7 +219,12 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
         if ctx.req.sources and "email" not in ctx.req.sources:
             return "Email search is disabled by the user's current source filter (docs only)."
 
-        # Step A: Explicit 384-dim query embedding via fastembed when vector search applies
+        # Immutable server-side Security Group ACL (LLM cannot drop or override)
+        if ctx.security is None or not ctx.security.effective_sg_slugs:
+            return "Access denied: no authorized Security Groups active for this request."
+        sg_slugs = list(ctx.security.effective_sg_slugs)
+
+        # Step A: Explicit 768-dim query embedding via fastembed when vector search applies
         query_vector: list[float] | None = None
         if clean_query and effective_mode in ("hybrid", "semantic"):
             emb_res = await embedding_service.embed_query(clean_query)
@@ -250,6 +261,7 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             snippet_chars=1200,
             deduplicate=True,
             query_vector=query_vector,
+            security_group_ids=sg_slugs,
         )
 
         raw_hits = vespa_res.get("hits", [])
@@ -265,6 +277,7 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             filters={
                 "mode": effective_mode if clean_query else "unranked_recency",
                 "vector_source": vespa_res.get("vector_source", "none"),
+                "security_groups": sg_slugs,
                 "sender": effective_sender,
                 "recipient": effective_recipient,
                 "date_from": effective_date_from,
@@ -352,6 +365,9 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             return "Please provide a non-empty search query for documents."
         if ctx.req.sources and "doc" not in ctx.req.sources:
             return "Document search is disabled by the user's current source filter (emails only)."
+        if ctx.security is None or not ctx.security.effective_sg_slugs:
+            return "Access denied: no authorized Security Groups active for this request."
+        sg_slugs = list(ctx.security.effective_sg_slugs)
 
         effective_source = ctx.req.doc_source or (doc_source.strip().lower() if doc_source else None)
         effective_mode = ctx.req.mode
@@ -383,6 +399,7 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             limit=candidate_limit,
             ranking=effective_mode,
             query_vector=query_vector,
+            security_group_ids=sg_slugs,
         )
         raw_hits = vespa_res.get("hits", [])
         ctx.add_trace(
@@ -392,6 +409,7 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             filters={
                 "mode": effective_mode,
                 "vector_source": vespa_res.get("vector_source", "none"),
+                "security_groups": sg_slugs,
                 "doc_source": effective_source,
             },
             hits_returned=len(raw_hits),
@@ -454,6 +472,9 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
         """Fetch full un-truncated email bodies, attachments, or document text directly from PostgreSQL for cited records from this conversation."""
         if ctx.db is None:
             return "PostgreSQL session unavailable."
+        if ctx.security is None or not ctx.security.effective_collection_ids:
+            return "Access denied: no authorized Collections active for this request."
+        allowed_col_ids = list(ctx.security.effective_collection_ids)
 
         started = time.perf_counter()
         # Look up in current collected citations first, then previous_citations
@@ -494,8 +515,13 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             rows = (
                 await ctx.db.execute(
                     select(Email)
+                    .join(EmailCollection, EmailCollection.email_id == Email.id)
                     .options(selectinload(Email.attachments))
-                    .where(Email.id.in_(email_uuids))
+                    .where(
+                        Email.id.in_(email_uuids),
+                        EmailCollection.collection_id.in_(allowed_col_ids),
+                    )
+                    .distinct()
                 )
             ).scalars().all()
             email_map = {str(r.id): r for r in rows}
@@ -503,7 +529,15 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
         doc_map: dict[str, Document] = {}
         if doc_uuids:
             rows = (
-                await ctx.db.execute(select(Document).where(Document.id.in_(doc_uuids)))
+                await ctx.db.execute(
+                    select(Document)
+                    .join(DocumentCollection, DocumentCollection.document_id == Document.id)
+                    .where(
+                        Document.id.in_(doc_uuids),
+                        DocumentCollection.collection_id.in_(allowed_col_ids),
+                    )
+                    .distinct()
+                )
             ).scalars().all()
             doc_map = {str(r.id): r for r in rows}
 
@@ -576,18 +610,63 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
 
     @tool("get_corpus_stats")
     async def get_corpus_stats() -> str:
-        """Return live counts of indexed emails, attachments, and enterprise documents stored in PostgreSQL & synced to Vespa."""
+        """Return live counts of indexed emails, attachments, and enterprise documents accessible within the user's active Security Groups."""
         if ctx.db is None:
             return "PostgreSQL session unavailable."
+        if ctx.security is None or not ctx.security.effective_collection_ids:
+            return "Access denied: no authorized Security Groups active."
+
         started = time.perf_counter()
-        total_emails = int((await ctx.db.scalar(select(func.count(Email.id)))) or 0)
-        synced_emails = int(
-            (await ctx.db.scalar(select(func.count(Email.id)).where(Email.vespa_synced.is_(True)))) or 0
+        allowed_col_ids = list(ctx.security.effective_collection_ids)
+        sg_slugs = list(ctx.security.effective_sg_slugs)
+
+        allowed_email_subq = (
+            select(EmailCollection.email_id)
+            .where(EmailCollection.collection_id.in_(allowed_col_ids))
+            .distinct()
+            .subquery()
         )
-        total_atts = int((await ctx.db.scalar(select(func.count(EmailAttachment.id)))) or 0)
+        allowed_doc_subq = (
+            select(DocumentCollection.document_id)
+            .where(DocumentCollection.collection_id.in_(allowed_col_ids))
+            .distinct()
+            .subquery()
+        )
+
+        total_emails = int(
+            (
+                await ctx.db.scalar(
+                    select(func.count(Email.id)).where(Email.id.in_(select(allowed_email_subq.c.email_id)))
+                )
+            )
+            or 0
+        )
+        synced_emails = int(
+            (
+                await ctx.db.scalar(
+                    select(func.count(Email.id)).where(
+                        Email.id.in_(select(allowed_email_subq.c.email_id)),
+                        Email.vespa_synced.is_(True),
+                    )
+                )
+            )
+            or 0
+        )
+        total_atts = int(
+            (
+                await ctx.db.scalar(
+                    select(func.count(EmailAttachment.id)).where(
+                        EmailAttachment.email_id.in_(select(allowed_email_subq.c.email_id))
+                    )
+                )
+            )
+            or 0
+        )
         doc_rows = (
             await ctx.db.execute(
-                select(Document.source, func.count(Document.id)).group_by(Document.source)
+                select(Document.source, func.count(Document.id))
+                .where(Document.id.in_(select(allowed_doc_subq.c.document_id)))
+                .group_by(Document.source)
             )
         ).all()
         doc_summary = {src or "manual": int(cnt) for src, cnt in doc_rows}
@@ -597,16 +676,21 @@ def build_agent_tools(ctx: AgentRunContext) -> list[BaseTool]:
             action="corpus_stats",
             tool="postgres_corpus_stats",
             query="corpus inventory",
-            filters={"emails": total_emails, "synced": synced_emails, "documents": total_docs},
+            filters={
+                "security_groups": sg_slugs,
+                "emails": total_emails,
+                "synced": synced_emails,
+                "documents": total_docs,
+            },
             hits_returned=0,
             latency_ms=(time.perf_counter() - started) * 1000,
         )
         return (
-            f"Live Enterprise Corpus Inventory:\n"
-            f"- Emails in PostgreSQL: {total_emails:,} (Vespa HNSW synced: {synced_emails:,})\n"
-            f"- Email Attachments extracted: {total_atts:,}\n"
-            f"- Enterprise Documents (OneDrive/Laserfiche/Manual): {total_docs:,} ({doc_summary or 'none uploaded yet'})\n"
-            f"- Supported Connectors: Enron CSV, Outlook, Exchange, OneDrive, Laserfiche"
+            f"Scoped Enterprise Corpus Inventory (Security Groups: {', '.join(sg_slugs)}):\n"
+            f"- Accessible Emails in PostgreSQL: {total_emails:,} (Vespa HNSW synced: {synced_emails:,})\n"
+            f"- Accessible Email Attachments extracted: {total_atts:,}\n"
+            f"- Accessible Enterprise Documents (OneDrive/Laserfiche/Manual): {total_docs:,} ({doc_summary or 'none accessible'})\n"
+            f"- Active Collections: {', '.join(ctx.security.effective_collection_slugs) or 'none'}"
         )
 
     return [search_emails, search_documents, get_full_records, get_corpus_stats]

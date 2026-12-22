@@ -4,6 +4,7 @@ import { APP_CONFIG } from "@/config/constants";
 import { logger } from "@/lib/logger";
 import { generateRequestId } from "@/lib/utils";
 import { normalizeApiError } from "@/services/adapters/response-adapter";
+import { useSecurityStore } from "@/store/security-store";
 
 interface PoolOptions {
   baseURL?: string;
@@ -47,6 +48,12 @@ export function getHttpClient(options: PoolOptions = {}): AxiosInstance {
   instance.interceptors.request.use((config) => {
     if (!config.headers["X-Request-ID"]) {
       config.headers["X-Request-ID"] = generateRequestId();
+    }
+    if (!config.headers["X-Mock-User-Id"]) {
+      const mockUser = useSecurityStore.getState().activeMockUser;
+      if (mockUser) {
+        config.headers["X-Mock-User-Id"] = mockUser;
+      }
     }
     return config;
   });

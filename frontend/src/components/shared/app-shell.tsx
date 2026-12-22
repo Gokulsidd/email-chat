@@ -23,7 +23,9 @@ import {
   X,
 } from "lucide-react";
 
+import { SecurityGroupSelector } from "@/components/chat/security-group-selector";
 import { CommandPalette } from "@/components/shared/command-palette";
+import { MockUserSwitcher } from "@/components/shared/mock-user-switcher";
 import { NetworkStatusBanner } from "@/components/shared/network-status-banner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -32,6 +34,7 @@ import { ROUTE_MANIFEST, type RouteManifestEntry } from "@/config/route-manifest
 import { useBackendMetrics, useEmailStats } from "@/hooks/use-health-summary";
 import { cn, formatNumber } from "@/lib/utils";
 import { useChatStore } from "@/store/chat-store";
+import { useSecurityStore } from "@/store/security-store";
 import { useUiStore } from "@/store/ui-store";
 
 function NavIcon({ name, className }: { name: RouteManifestEntry["icon"]; className?: string }) {
@@ -73,6 +76,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const createSession = useChatStore((s) => s.createSession);
   const selectSession = useChatStore((s) => s.selectSession);
   const deleteSession = useChatStore((s) => s.deleteSession);
+  const activeMockUser = useSecurityStore((s) => s.activeMockUser);
+
+  const visibleSessions = sessions.filter((sess) => sess.ownerUsername === activeMockUser);
 
   const metricsQuery = useBackendMetrics();
   const statsQuery = useEmailStats();
@@ -249,12 +255,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Scrollable Recent Threads */}
         <div className="min-h-0 flex-1 overflow-y-auto border-t border-border/60 px-2 py-2">
-          {!sidebarCollapsed && sessions.length > 0 ? (
+          {!sidebarCollapsed && visibleSessions.length > 0 ? (
             <div className="space-y-0.5">
               <p className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 Threads
               </p>
-              {sessions.map((sess) => {
+              {visibleSessions.map((sess) => {
                 const isSelected = pathname === "/" && activeSessionId === sess.id;
                 return (
                   <div
@@ -362,7 +368,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {/* Compact SG Multi-Select + User Switcher */}
+            <SecurityGroupSelector align="right" />
+            <MockUserSwitcher />
+
             {/* Global Ctrl+K Trigger */}
             <button
               type="button"

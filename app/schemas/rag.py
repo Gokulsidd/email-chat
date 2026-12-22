@@ -19,6 +19,10 @@ class RagRetrieveRequest(BaseModel):
     date_from: str | None = None
     date_to: str | None = None
     doc_source: str | None = None
+    security_group_ids: list[str] | None = Field(
+        default=None,
+        description="Optional subset of user's authorized SG slugs or UUIDs.",
+    )
     max_snippet_chars: int = Field(default=1200, ge=100, le=10000)
 
 
@@ -72,6 +76,10 @@ class RagChatRequest(BaseModel):
     date_from: str | None = None
     date_to: str | None = None
     doc_source: str | None = None
+    security_group_ids: list[str] | None = Field(
+        default=None,
+        description="Optional subset of user's authorized SG slugs or UUIDs.",
+    )
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=20)
     previous_citations: list[PriorCitationRef] = Field(default_factory=list, max_length=20)
 

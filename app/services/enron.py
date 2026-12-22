@@ -19,8 +19,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models import Email, EmailAttachment, IngestionCheckpoint
+from app.db.models import Collection, Email, EmailAttachment, EmailCollection, IngestionCheckpoint
 from app.services.extractors import extract_text_from_bytes
+from app.services.security_acls import deterministic_poc_email_collections
 
 logger = logging.getLogger(__name__)
 
@@ -288,16 +289,22 @@ async def _get_or_create_checkpoint(
 async def _flush_chunk(
     db: AsyncSession,
     parsed_chunk: list[ParsedEmail],
+    *,
+    collection_map: dict[str, uuid.UUID] | None = None,
+    explicit_collection_ids: list[uuid.UUID] | None = None,
+    auto_assign_collections: bool = True,
 ) -> tuple[int, int, int]:
-    """Bulk-insert a chunk of emails + attachments idempotently. Returns (ingested, skipped, attachments)."""
+    """Bulk-insert a chunk of emails + attachments + collection mappings idempotently. Returns (ingested, skipped, attachments)."""
     if not parsed_chunk:
         return 0, 0, 0
 
     email_rows: list[dict] = []
     attachments_by_file: dict[str, list[ParsedAttachment]] = {}
+    parsed_by_file: dict[str, ParsedEmail] = {}
 
     for item in parsed_chunk:
         email_id = uuid.uuid4()
+        parsed_by_file[item.source_file] = item
         email_rows.append(
             {
                 "id": email_id,
@@ -332,6 +339,7 @@ async def _flush_chunk(
     inserted_map = {row.source_file: row.id for row in inserted_rows}
 
     attachment_rows: list[dict] = []
+    collection_rows: list[dict] = []
     for source_file, email_id in inserted_map.items():
         for att in attachments_by_file.get(source_file, []):
             attachment_rows.append(
@@ -348,8 +356,29 @@ async def _flush_chunk(
                 }
             )
 
+        if explicit_collection_ids:
+            for cid in explicit_collection_ids:
+                collection_rows.append(
+                    {"email_id": email_id, "collection_id": cid, "custom_metadata": {}}
+                )
+        elif auto_assign_collections and collection_map:
+            parsed_item = parsed_by_file.get(source_file)
+            if parsed_item is not None:
+                for slug in deterministic_poc_email_collections(
+                    parsed_item.mailbox, "enron_csv", parsed_item.folder
+                ):
+                    cid = collection_map.get(slug)
+                    if cid:
+                        collection_rows.append(
+                            {"email_id": email_id, "collection_id": cid, "custom_metadata": {}}
+                        )
+
     if attachment_rows:
         await db.execute(pg_insert(EmailAttachment).values(attachment_rows))
+    if collection_rows:
+        await db.execute(
+            pg_insert(EmailCollection).values(collection_rows).on_conflict_do_nothing()
+        )
 
     ingested = len(inserted_map)
     skipped = len(parsed_chunk) - ingested
@@ -363,6 +392,8 @@ async def ingest_enron_incremental(
     chunk_size: int = 250,
     reset: bool = False,
     pipeline_name: str = "enron_csv",
+    collection_slugs: list[str] | None = None,
+    auto_assign_collections: bool = True,
 ) -> dict:
     """Incrementally stream up to `limit` rows from Enron emails.csv into PostgreSQL."""
     settings = get_settings()
@@ -371,6 +402,27 @@ async def ingest_enron_incremental(
         raise FileNotFoundError(f"Enron CSV not found at: {resolved_path}")
 
     started = time.perf_counter()
+
+    # Resolve available collections once before streaming CSV rows
+    col_rows = (await db.execute(select(Collection.slug, Collection.id))).all()
+    collection_map: dict[str, uuid.UUID] = {r.slug: r.id for r in col_rows}
+    explicit_collection_ids: list[uuid.UUID] | None = None
+    if collection_slugs:
+        explicit_collection_ids = []
+        for raw_tok in collection_slugs:
+            tok = raw_tok.strip()
+            if not tok:
+                continue
+            if tok.lower() in collection_map:
+                explicit_collection_ids.append(collection_map[tok.lower()])
+            else:
+                try:
+                    uid = uuid.UUID(tok)
+                    if uid in collection_map.values():
+                        explicit_collection_ids.append(uid)
+                except ValueError:
+                    pass
+
     checkpoint = await _get_or_create_checkpoint(
         db=db,
         pipeline_name=pipeline_name,
@@ -401,7 +453,13 @@ async def ingest_enron_incremental(
                 buffer.append(parse_enron_row(source_file, raw_message))
 
                 if len(buffer) >= chunk_size:
-                    ing, skp, att = await _flush_chunk(db, buffer)
+                    ing, skp, att = await _flush_chunk(
+                        db,
+                        buffer,
+                        collection_map=collection_map,
+                        explicit_collection_ids=explicit_collection_ids,
+                        auto_assign_collections=auto_assign_collections,
+                    )
                     ingested_total += ing
                     skipped_total += skp
                     attachments_total += att
@@ -413,7 +471,13 @@ async def ingest_enron_incremental(
                     buffer.clear()
 
             if buffer:
-                ing, skp, att = await _flush_chunk(db, buffer)
+                ing, skp, att = await _flush_chunk(
+                    db,
+                    buffer,
+                    collection_map=collection_map,
+                    explicit_collection_ids=explicit_collection_ids,
+                    auto_assign_collections=auto_assign_collections,
+                )
                 ingested_total += ing
                 skipped_total += skp
                 attachments_total += att

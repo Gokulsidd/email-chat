@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.models import Email
+from app.services.security_acls import compute_email_acls_batch
 from app.services.vespa import vespa_client
 
 logger = logging.getLogger(__name__)
@@ -31,9 +32,11 @@ async def sync_emails_to_vespa(
         query = query.where(Email.vespa_synced.is_(False))
 
     emails = list((await db.execute(query)).scalars().all())
+    acls_map = await compute_email_acls_batch(db, [e.id for e in emails])
     synced_ids, errors = await vespa_client.upsert_emails_batch(
         emails,
         concurrency=concurrency,
+        acls_by_email_id=acls_map,
     )
 
     if synced_ids:

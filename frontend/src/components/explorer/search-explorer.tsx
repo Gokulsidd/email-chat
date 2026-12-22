@@ -47,6 +47,7 @@ import {
   type VespaEmailHit,
   type VespaEmailSearchResult,
 } from "@/services/adapters/vespa-adapter";
+import { useSecurityStore } from "@/store/security-store";
 
 type ExplorerTab = "guide" | "lab" | "eval";
 
@@ -504,6 +505,13 @@ export function SearchExplorer() {
   // Evidence Drawer
   const [selectedCitation, setSelectedCitation] = useState<RagCitation | null>(null);
 
+  const activeMockUser = useSecurityStore((s) => s.activeMockUser);
+  const selectedSgSlugs = useSecurityStore((s) => s.selectedSgSlugs);
+
+  useEffect(() => {
+    setSelectedCitation(null);
+  }, [activeMockUser]);
+
   const infoQuery = useVespaInfo();
   const syncQuery = useSyncStatus();
   const singleSearch = useVespaSingleSearch();
@@ -543,6 +551,8 @@ export function SearchExplorer() {
     mode?: "arena" | "single";
     ranking?: EmailRankingMode;
   }) => {
+    if (selectedSgSlugs.length === 0) return;
+
     const q = (overrides?.query ?? query).trim();
     const tgt = overrides?.target ?? target;
     const att =
@@ -566,6 +576,7 @@ export function SearchExplorer() {
         hasAttachments: att,
         deduplicate,
         docSource: docSource.trim() || undefined,
+        securityGroupIds: selectedSgSlugs,
       });
     } else {
       if (!q && tgt === "doc") return;
@@ -595,6 +606,7 @@ export function SearchExplorer() {
         hasAttachments: att,
         deduplicate,
         docSource: docSource.trim() || undefined,
+        securityGroupIds: selectedSgSlugs,
       });
     }
   };

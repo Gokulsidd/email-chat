@@ -6,12 +6,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.security import SecurityContext, get_security_context, narrow_security_context
 from app.db.models import Document
 from app.db.session import get_db
 from app.schemas.document import VespaIndexInfoResponse, VespaSearchResponse, VespaSyncResponse
 from app.schemas.email import VespaEmailSearchResponse, VespaEmailSyncResponse
 from app.services.email_sync import sync_emails_to_vespa
 from app.services.embeddings import embedding_service
+from app.services.security_acls import compute_document_acls_batch
 from app.services.vespa import VespaServiceError, vespa_client
 
 router = APIRouter(prefix="/api/v1/vespa", tags=["vespa"])
@@ -73,12 +75,18 @@ async def sync_unsynced_documents(
         query = query.where(Document.vespa_synced.is_(False))
 
     documents = (await db.execute(query)).scalars().all()
+    doc_acls = await compute_document_acls_batch(db, [d.id for d in documents])
     synced_ids: list[UUID] = []
     errors: list[str] = []
 
     for doc in documents:
         try:
-            await vespa_client.upsert_document(doc)
+            cols, sgs = doc_acls.get(doc.id, ([], []))
+            await vespa_client.upsert_document(
+                doc,
+                security_group_ids=sgs,
+                collection_ids=cols,
+            )
             doc.vespa_synced = True
             synced_ids.append(doc.id)
         except VespaServiceError as exc:
@@ -107,8 +115,14 @@ async def sync_single_document(
             detail="Document not found in PostgreSQL",
         )
 
+    doc_acls = await compute_document_acls_batch(db, [doc.id])
+    cols, sgs = doc_acls.get(doc.id, ([], []))
     try:
-        await vespa_client.upsert_document(doc)
+        await vespa_client.upsert_document(
+            doc,
+            security_group_ids=sgs,
+            collection_ids=cols,
+        )
     except VespaServiceError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -128,9 +142,21 @@ async def sync_single_document(
 async def search_vespa(
     q: str = Query(..., min_length=1, description="Search query text"),
     source: str | None = Query(default=None, description="Optional exact source filter"),
+    security_group_ids: str | None = Query(
+        default=None,
+        description="Optional comma-separated SG slugs/UUIDs (must be subset of user's authorized SGs).",
+    ),
     limit: int = Query(default=10, ge=1, le=100),
     ranking: Literal["hybrid", "semantic", "bm25", "default"] = Query(default="hybrid"),
+    security: SecurityContext = Depends(get_security_context),
+    db: AsyncSession = Depends(get_db),
 ) -> VespaSearchResponse:
+    req_sgs = (
+        [s.strip() for s in security_group_ids.split(",") if s.strip()]
+        if security_group_ids is not None
+        else None
+    )
+    scoped = await narrow_security_context(db, security, req_sgs)
     try:
         query_vector: list[float] | None = None
         emb_ms: float | None = None
@@ -145,6 +171,7 @@ async def search_vespa(
             limit=limit,
             ranking=ranking,
             query_vector=query_vector,
+            security_group_ids=list(scoped.effective_sg_slugs),
         )
         result["embedding_latency_ms"] = emb_ms
     except VespaServiceError as exc:
@@ -186,13 +213,25 @@ async def search_vespa_emails(
     has_attachments: bool | None = Query(default=None),
     date_from: str | None = Query(default=None, description="Start date filter (YYYY-MM-DD or YYYY-MM)"),
     date_to: str | None = Query(default=None, description="End date filter (YYYY-MM-DD or YYYY-MM)"),
+    security_group_ids: str | None = Query(
+        default=None,
+        description="Optional comma-separated SG slugs/UUIDs (must be subset of user's authorized SGs).",
+    ),
     limit: int = Query(default=10, ge=1, le=100),
     ranking: Literal["hybrid", "semantic", "bm25", "recency_bm25", "default"] = Query(default="hybrid"),
     deduplicate: bool = Query(
         default=True,
         description="Collapse duplicate email copies across folders (by message_id/signature).",
     ),
+    security: SecurityContext = Depends(get_security_context),
+    db: AsyncSession = Depends(get_db),
 ) -> VespaEmailSearchResponse:
+    req_sgs = (
+        [s.strip() for s in security_group_ids.split(",") if s.strip()]
+        if security_group_ids is not None
+        else None
+    )
+    scoped = await narrow_security_context(db, security, req_sgs)
     if not q.strip() and not any(
         [sender, recipient, mailbox, folder, has_attachments is not None, date_from, date_to]
     ):
@@ -221,6 +260,7 @@ async def search_vespa_emails(
             ranking=ranking,
             deduplicate=deduplicate,
             query_vector=query_vector,
+            security_group_ids=list(scoped.effective_sg_slugs),
         )
         result["embedding_latency_ms"] = emb_ms
     except VespaServiceError as exc:

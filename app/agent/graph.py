@@ -22,6 +22,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agent.state import AgentGraphState, AgentRunContext
 from app.agent.tools import build_agent_tools
 from app.core.config import get_settings
+from app.core.security import SecurityContext
 from app.schemas.rag import RagChatRequest, RagChatResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,16 +49,23 @@ HOW TO ACT:
 {prior_context_block}"""
 
 
-def _build_prior_context_block(req: RagChatRequest) -> str:
-    if not req.previous_citations:
-        return ""
-    lines = [
-        "\nPRIOR TURN CITATIONS (available for `get_full_records` if the user refers to them):"
-    ]
-    for ref in req.previous_citations:
-        sender_part = f" from {ref.sender}" if ref.sender else ""
-        lines.append(f"- [{ref.citation_id}] ({ref.source_type}) {ref.title or '(untitled)'}{sender_part}")
-    return "\n".join(lines)
+def _build_prior_context_block(req: RagChatRequest, security: SecurityContext | None = None) -> str:
+    blocks: list[str] = []
+    if security is not None:
+        blocks.append(
+            f"\nACTIVE SECURITY SCOPE: User '{security.display_name}' ({security.username}) · "
+            f"Security Groups: {', '.join(security.effective_sg_slugs)}. "
+            "All tool results are strictly scoped to these Security Groups; never assume or fabricate records outside this scope."
+        )
+    if req.previous_citations:
+        lines = [
+            "\nPRIOR TURN CITATIONS (available for `get_full_records` if the user refers to them):"
+        ]
+        for ref in req.previous_citations:
+            sender_part = f" from {ref.sender}" if ref.sender else ""
+            lines.append(f"- [{ref.citation_id}] ({ref.source_type}) {ref.title or '(untitled)'}{sender_part}")
+        blocks.append("\n".join(lines))
+    return "\n".join(blocks)
 
 
 def _create_chat_model() -> tuple[Any, str, str] | None:
@@ -139,6 +147,7 @@ def _describe_tool_status(tool_calls: list[dict[str, Any]]) -> str:
 async def run_langgraph_agent(
     req: RagChatRequest,
     db: AsyncSession | None = None,
+    security: SecurityContext | None = None,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> RagChatResponse | None:
     """Execute the LangGraph tool-calling agent. Returns None if no LangGraph LLM is configured."""
@@ -151,7 +160,7 @@ async def run_langgraph_agent(
     max_iterations = max(1, settings.rag_max_tool_iterations)
     started = time.perf_counter()
 
-    ctx = AgentRunContext(req=req, db=db, on_event=on_event)
+    ctx = AgentRunContext(req=req, db=db, security=security, on_event=on_event)
     tools = build_agent_tools(ctx)
     tool_map = {t.name: t for t in tools}
     llm_with_tools = llm.bind_tools(tools)
@@ -363,7 +372,9 @@ async def run_langgraph_agent(
     graph = builder.compile()
 
     system_msg = SystemMessage(
-        content=SYSTEM_PROMPT_TEMPLATE.format(prior_context_block=_build_prior_context_block(req))
+        content=SYSTEM_PROMPT_TEMPLATE.format(
+            prior_context_block=_build_prior_context_block(req, security)
+        )
     )
     initial_messages: list[BaseMessage] = [system_msg]
     for turn in req.history[-8:]:

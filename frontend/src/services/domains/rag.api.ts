@@ -12,6 +12,7 @@ import type {
   RagRetrieveResult,
 } from "@/services/adapters/types";
 import { getHttpClient } from "@/services/http/client-pool";
+import { useSecurityStore } from "@/store/security-store";
 
 export interface RagStreamStatusEvent {
   stage: string;
@@ -54,6 +55,7 @@ export interface RagChatParams {
   dateFrom?: string;
   dateTo?: string;
   docSource?: string;
+  securityGroupIds?: readonly string[];
   history?: RagHistoryTurn[];
   previousCitations?: PriorCitationInput[];
 }
@@ -71,6 +73,7 @@ export interface RagRetrieveParams {
   dateFrom?: string;
   dateTo?: string;
   docSource?: string;
+  securityGroupIds?: readonly string[];
   maxSnippetChars?: number;
 }
 
@@ -92,6 +95,7 @@ export const ragApi = {
         date_from: params.dateFrom,
         date_to: params.dateTo,
         doc_source: params.docSource,
+        security_group_ids: params.securityGroupIds ? [...params.securityGroupIds] : undefined,
         history: params.history?.map((h) => ({
           role: h.role,
           content: h.content.slice(0, 4000),
@@ -127,6 +131,7 @@ export const ragApi = {
       date_from: params.dateFrom,
       date_to: params.dateTo,
       doc_source: params.docSource,
+      security_group_ids: params.securityGroupIds ? [...params.securityGroupIds] : undefined,
       history: params.history?.map((h) => ({
         role: h.role,
         content: h.content.slice(0, 4000),
@@ -140,11 +145,13 @@ export const ragApi = {
       })),
     };
 
+    const activeMockUser = useSecurityStore.getState().activeMockUser;
     const response = await fetch(`${APP_CONFIG.apiBaseUrl}/api/v1/rag/chat/stream`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
+        ...(activeMockUser ? { "X-Mock-User-Id": activeMockUser } : {}),
       },
       body: JSON.stringify(payload),
       signal,
@@ -259,6 +266,7 @@ export const ragApi = {
         date_from: params.dateFrom,
         date_to: params.dateTo,
         doc_source: params.docSource,
+        security_group_ids: params.securityGroupIds ? [...params.securityGroupIds] : undefined,
         max_snippet_chars: params.maxSnippetChars ?? 1200,
       },
       { signal }

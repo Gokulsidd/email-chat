@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # Enron / ingestion settings
     enron_csv_path: str = "/data/enron/emails.csv"
 
+    # Security Group & Auth settings (POC uses mock user switcher; prod swaps to oidc)
+    auth_mode: str = "mock"  # mock | oidc
+    security_enforce_acls: bool = True
+
     # Enterprise connector credentials (optional — enables live Graph/Laserfiche polling)
     ms_graph_tenant_id: str | None = None
     ms_graph_client_id: str | None = None

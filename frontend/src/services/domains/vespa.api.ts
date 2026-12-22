@@ -21,6 +21,7 @@ export interface VespaEmailSearchParams {
   dateFrom?: string;
   dateTo?: string;
   deduplicate?: boolean;
+  securityGroupIds?: readonly string[];
 }
 
 export interface GoldenEvalModeSummary {
@@ -60,6 +61,7 @@ export interface VespaDocSearchParams {
   ranking: SearchMode;
   limit?: number;
   source?: string;
+  securityGroupIds?: readonly string[];
 }
 
 export const vespaApi = {
@@ -91,6 +93,9 @@ export const vespaApi = {
     if (typeof params.hasAttachments === "boolean") {
       queryParams.has_attachments = params.hasAttachments;
     }
+    if (params.securityGroupIds !== undefined) {
+      queryParams.security_group_ids = params.securityGroupIds.join(",");
+    }
 
     const { data } = await client.get<Record<string, unknown>>(
       "/api/v1/vespa/emails/search",
@@ -110,6 +115,9 @@ export const vespaApi = {
       limit: params.limit ?? 10,
     };
     if (params.source?.trim()) queryParams.source = params.source.trim();
+    if (params.securityGroupIds !== undefined) {
+      queryParams.security_group_ids = params.securityGroupIds.join(",");
+    }
 
     const { data } = await client.get<Record<string, unknown>>("/api/v1/vespa/search", {
       params: queryParams,

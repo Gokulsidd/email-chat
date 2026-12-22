@@ -7,6 +7,7 @@ import type {
   RagChatResult,
   RagCitation,
 } from "@/services/adapters/types";
+import { useSecurityStore } from "@/store/security-store";
 
 export interface ChatMessage {
   readonly id: string;
@@ -31,6 +32,7 @@ export interface ChatMessage {
 
 export interface ChatSession {
   readonly id: string;
+  readonly ownerUsername: string;
   readonly title: string;
   readonly createdAt: string;
   readonly messages: readonly ChatMessage[];
@@ -49,9 +51,10 @@ interface ChatState {
   sessions: readonly ChatSession[];
   activeSessionId: string | null;
   selectedCitation: RagCitation | null;
-  createSession: () => string;
+  createSession: (ownerUsername?: string) => string;
   selectSession: (id: string) => void;
   deleteSession: (id: string) => void;
+  resetForUserSwitch: (nextUsername: string) => void;
   appendUserMessage: (content: string, mode: SearchMode) => string;
   appendAssistantResult: (sessionId: string, result: RagChatResult, mode: SearchMode) => void;
   startAssistantStream: (sessionId: string, mode: SearchMode) => string;
@@ -89,10 +92,12 @@ export const useChatStore = create<ChatState>()(
       activeSessionId: null,
       selectedCitation: null,
 
-      createSession: () => {
+      createSession: (ownerUsername) => {
         const id = newId();
+        const owner = ownerUsername || useSecurityStore.getState().activeMockUser || "priya";
         const session: ChatSession = {
           id,
+          ownerUsername: owner,
           title: "New chat",
           createdAt: new Date().toISOString(),
           messages: Object.freeze([]),
@@ -116,8 +121,10 @@ export const useChatStore = create<ChatState>()(
         set(
           (s) => {
             const next = s.sessions.filter((sess) => sess.id !== id);
+            const activeOwner = useSecurityStore.getState().activeMockUser;
+            const ownedNext = next.filter((sess) => sess.ownerUsername === activeOwner);
             const nextActive =
-              s.activeSessionId === id ? (next[0]?.id ?? null) : s.activeSessionId;
+              s.activeSessionId === id ? (ownedNext[0]?.id ?? null) : s.activeSessionId;
             return {
               sessions: Object.freeze(next),
               activeSessionId: nextActive,
@@ -128,10 +135,26 @@ export const useChatStore = create<ChatState>()(
           "chat/deleteSession"
         ),
 
+      resetForUserSwitch: (nextUsername) =>
+        set(
+          (s) => {
+            const owned = s.sessions.filter((sess) => sess.ownerUsername === nextUsername);
+            return {
+              activeSessionId: owned[0]?.id ?? null,
+              selectedCitation: null,
+            };
+          },
+          false,
+          "chat/resetForUserSwitch"
+        ),
+
       appendUserMessage: (content, mode) => {
-        let sessionId = get().activeSessionId;
-        if (!sessionId) {
-          sessionId = get().createSession();
+        const owner = useSecurityStore.getState().activeMockUser || "priya";
+        const state = get();
+        let sessionId = state.activeSessionId;
+        const activeSess = state.sessions.find((sess) => sess.id === sessionId);
+        if (!sessionId || !activeSess || activeSess.ownerUsername !== owner) {
+          sessionId = get().createSession(owner);
         }
         const msg: ChatMessage = {
           id: newId(),

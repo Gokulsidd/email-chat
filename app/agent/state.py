@@ -10,6 +10,7 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import SecurityContext
 from app.schemas.rag import AgentTraceStep, PriorCitationRef, RagChatRequest, RagContextItem
 
 
@@ -24,6 +25,7 @@ class AgentRunContext:
 
     req: RagChatRequest
     db: AsyncSession | None
+    security: SecurityContext | None = None
     on_event: Callable[[str, dict[str, Any]], None] | None = None
     trace: list[AgentTraceStep] = field(default_factory=list)
     collected_citations: list[RagContextItem] = field(default_factory=list)

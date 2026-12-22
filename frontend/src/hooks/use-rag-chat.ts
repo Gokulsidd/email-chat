@@ -35,14 +35,22 @@ export function useQuickUploadMutation() {
       sourceSystem,
       file,
       title,
+      collectionIds,
     }: {
       sourceSystem: ConnectorSource;
       file: File;
       title?: string;
-    }) => connectorsApi.uploadFile(sourceSystem, file, { title, syncToVespa: true }),
+      collectionIds?: readonly string[];
+    }) =>
+      connectorsApi.uploadFile(sourceSystem, file, {
+        title,
+        syncToVespa: true,
+        collectionIds,
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.emails.stats() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.security.all });
     },
   });
 }

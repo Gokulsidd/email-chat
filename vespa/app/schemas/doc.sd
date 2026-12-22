@@ -30,6 +30,16 @@ schema doc {
             indexing: attribute | summary
         }
 
+        field security_group_ids type array<string> {
+            indexing: summary | attribute
+            attribute: fast-search
+        }
+
+        field collection_ids type array<string> {
+            indexing: summary | attribute
+            attribute: fast-search
+        }
+
         field embed_text type string {
         }
     }

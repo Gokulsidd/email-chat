@@ -19,10 +19,12 @@ import { CitationMarkdown } from "@/components/chat/citation-markdown";
 import { EvidenceDrawer } from "@/components/chat/evidence-drawer";
 import { ErrorBanner } from "@/components/shared/error-banner";
 import { useEmailStats } from "@/hooks/use-health-summary";
+import { useSecurityMe } from "@/hooks/use-security";
 import { copyTextSafely } from "@/lib/security-utils";
 import { cn, formatLatency, formatNumber } from "@/lib/utils";
 import { ragApi } from "@/services/domains/rag.api";
 import { EMPTY_MESSAGES, useChatStore } from "@/store/chat-store";
+import { useSecurityStore } from "@/store/security-store";
 import { useUiStore } from "@/store/ui-store";
 
 const QUICK_PROMPTS = [
@@ -79,11 +81,21 @@ export function ChatWorkspace() {
   const openCitation = useChatStore((s) => s.openCitation);
   const closeCitation = useChatStore((s) => s.closeCitation);
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const activeMockUser = useSecurityStore((s) => s.activeMockUser);
+  const selectedSgSlugs = useSecurityStore((s) => s.selectedSgSlugs);
+  const meQuery = useSecurityMe();
+
+  const activeSession =
+    sessions.find((s) => s.id === activeSessionId && s.ownerUsername === activeMockUser) ?? null;
   const messages = activeSession?.messages ?? EMPTY_MESSAGES;
   const lastMsg = messages[messages.length - 1];
 
   const statsQuery = useEmailStats();
+
+  const sgDisabledReason =
+    mounted && !meQuery.isPending && selectedSgSlugs.length === 0
+      ? "Select at least one Security Group above to search or chat (fail-closed)."
+      : null;
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -101,6 +113,9 @@ export function ChatWorkspace() {
   };
 
   const handleSend = async (question: string, filters: ChatFilterOverrides = {}) => {
+    if (selectedSgSlugs.length === 0) {
+      return;
+    }
     const priorHistory = messages
       .filter((m) => !m.error && !m.isStreaming && m.content.trim().length > 0)
       .slice(-8)
@@ -141,6 +156,7 @@ export function ChatWorkspace() {
           dateTo: filters.dateTo,
           docSource: filters.docSource,
           hasAttachments: attachmentsOnly ? true : undefined,
+          securityGroupIds: selectedSgSlugs,
           history: priorHistory,
           previousCitations: priorCitations,
         },
@@ -213,7 +229,7 @@ export function ChatWorkspace() {
                     key={item.tag}
                     type="button"
                     onClick={() => void handleSend(item.prompt)}
-                    disabled={isStreaming}
+                    disabled={isStreaming || Boolean(sgDisabledReason)}
                     className="group flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover disabled:opacity-50 cursor-pointer"
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -421,6 +437,7 @@ export function ChatWorkspace() {
         externalDraft={draftText}
         onExternalDraftConsumed={() => setDraftText(null)}
         corpusCountLabel={totalEmailsLabel}
+        disabledReason={sgDisabledReason}
       />
 
       {/* Full PostgreSQL Evidence Drawer */}

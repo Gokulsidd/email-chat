@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import get_settings
+from app.core.security import validate_safe_acl_token
 from app.db.models import Document, Email
 
 # Vespa rejects illegal XML/control characters in string fields.
@@ -146,7 +147,13 @@ class VespaClient:
 
     # --- Generic Documents (`doc` schema) ---
 
-    async def upsert_document(self, document: Document) -> dict[str, Any]:
+    async def upsert_document(
+        self,
+        document: Document,
+        *,
+        security_group_ids: list[str] | None = None,
+        collection_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         title = _sanitize_vespa_text(document.title)
         content = _sanitize_vespa_text(document.content)
         embed_text = f"{title}\n{content[:3500]}".strip() or "empty document"
@@ -160,6 +167,8 @@ class VespaClient:
                 "metadata_json": json.dumps(document.doc_metadata or {}),
                 "created_at": int(document.created_at.timestamp()),
                 "updated_at": int(document.updated_at.timestamp()),
+                "security_group_ids": list(security_group_ids or []),
+                "collection_ids": list(collection_ids or []),
                 "embed_text": embed_text,
             }
         }
@@ -176,6 +185,59 @@ class VespaClient:
             )
         return resp.json()
 
+    async def partial_update_document_acls(
+        self,
+        document_id: UUID | str,
+        security_group_ids: list[str],
+        collection_ids: list[str],
+    ) -> bool:
+        """Fast Vespa Partial Update (PUT assign) for doc ACL attributes without re-embedding. Returns False if 404."""
+        url = self._doc_endpoint(self.settings.vespa_document_type, document_id)
+        payload = {
+            "fields": {
+                "security_group_ids": {"assign": list(security_group_ids)},
+                "collection_ids": {"assign": list(collection_ids)},
+            }
+        }
+        client = await self._get_client()
+        try:
+            resp = await client.put(url, params={"create": "false"}, json=payload)
+        except httpx.HTTPError as exc:
+            raise VespaServiceError(f"Failed to reach Vespa at {url}: {exc}") from exc
+
+        if resp.status_code == 404:
+            return False
+        if resp.status_code >= 400:
+            raise VespaServiceError(
+                f"Vespa doc partial update failed ({resp.status_code}): {resp.text}"
+            )
+        return True
+
+    async def partial_update_documents_acls_batch(
+        self,
+        updates: list[tuple[UUID | str, list[str], list[str]]],
+        concurrency: int = 16,
+    ) -> tuple[int, int, list[str]]:
+        semaphore = asyncio.Semaphore(max(1, concurrency))
+        updated = 0
+        not_found = 0
+        errors: list[str] = []
+
+        async def _worker(doc_id: UUID | str, sgs: list[str], cols: list[str]) -> None:
+            nonlocal updated, not_found
+            async with semaphore:
+                try:
+                    ok = await self.partial_update_document_acls(doc_id, sgs, cols)
+                    if ok:
+                        updated += 1
+                    else:
+                        not_found += 1
+                except VespaServiceError as exc:
+                    errors.append(f"{doc_id}: {exc}")
+
+        await asyncio.gather(*(_worker(did, sgs, cols) for did, sgs, cols in updates))
+        return updated, not_found, errors
+
     async def delete_document(self, document_id: UUID | str) -> dict[str, Any]:
         url = self._doc_endpoint(self.settings.vespa_document_type, document_id)
         client = await self._get_client()
@@ -189,6 +251,16 @@ class VespaClient:
                 f"Vespa delete failed ({resp.status_code}): {resp.text}"
             )
         return resp.json()
+
+    def _build_sg_yql_clause(self, security_group_ids: list[str] | None) -> str | None:
+        """Build a safe Vespa 8 YQL `in` filter over `security_group_ids` (fast-search attribute)."""
+        if security_group_ids is None:
+            return None
+        safe_tokens = [validate_safe_acl_token(tok) for tok in security_group_ids if tok and tok.strip()]
+        if not safe_tokens:
+            raise ValueError("Empty security_group_ids filter is forbidden (fail-closed).")
+        quoted = ", ".join(f'"{tok}"' for tok in dict.fromkeys(safe_tokens))
+        return f"security_group_ids in ({quoted})"
 
     def _build_query_clause(self, ranking: str, limit: int) -> tuple[str, bool]:
         """Return (match_clause, needs_query_embedding)."""
@@ -209,10 +281,14 @@ class VespaClient:
         limit: int = 10,
         ranking: str = "hybrid",
         query_vector: list[float] | None = None,
+        security_group_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         doc_type = self.settings.vespa_document_type
         match_clause, needs_embed = self._build_query_clause(ranking, limit)
         clauses = [match_clause]
+        sg_clause = self._build_sg_yql_clause(security_group_ids)
+        if sg_clause:
+            clauses.append(sg_clause)
         if source:
             escaped_source = source.replace("\\", "\\\\").replace('"', '\\"')
             clauses.append(f'source contains "{escaped_source}"')
@@ -270,6 +346,8 @@ class VespaClient:
                     "content": fields.get("content", ""),
                     "source": fields.get("source", ""),
                     "doc_metadata": parsed_meta,
+                    "security_group_ids": fields.get("security_group_ids", []) or [],
+                    "collection_ids": fields.get("collection_ids", []) or [],
                     "created_at": fields.get("created_at"),
                     "updated_at": fields.get("updated_at"),
                 }
@@ -286,7 +364,13 @@ class VespaClient:
 
     # --- Emails (`email` schema) ---
 
-    async def upsert_email(self, email_obj: Email) -> dict[str, Any]:
+    async def upsert_email(
+        self,
+        email_obj: Email,
+        *,
+        security_group_ids: list[str] | None = None,
+        collection_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         recipients: list[str] = []
         seen_recips: set[str] = set()
         for addr in (
@@ -344,6 +428,12 @@ class VespaClient:
                 "attachment_names": attachment_names,
                 "attachment_text": attachment_text,
                 "sent_at": int(email_obj.sent_at.timestamp()) if email_obj.sent_at else 0,
+                "security_group_ids": list(security_group_ids or []),
+                "collection_ids": list(collection_ids or []),
+                "metadata_json": _sanitize_vespa_text(
+                    json.dumps(email_obj.headers_metadata or {}, default=str),
+                    max_len=32_000,
+                ),
                 "embed_text": embed_text,
             }
         }
@@ -364,6 +454,8 @@ class VespaClient:
         self,
         emails: list[Email],
         concurrency: int = 8,
+        *,
+        acls_by_email_id: dict[UUID, tuple[list[str], list[str]]] | None = None,
     ) -> tuple[list[UUID], list[str]]:
         semaphore = asyncio.Semaphore(max(1, concurrency))
         synced_ids: list[UUID] = []
@@ -372,13 +464,75 @@ class VespaClient:
         async def _worker(item: Email) -> None:
             async with semaphore:
                 try:
-                    await self.upsert_email(item)
+                    cols, sgs = (
+                        acls_by_email_id.get(item.id, ([], []))
+                        if acls_by_email_id is not None
+                        else ([], [])
+                    )
+                    await self.upsert_email(
+                        item,
+                        security_group_ids=sgs,
+                        collection_ids=cols,
+                    )
                     synced_ids.append(item.id)
                 except VespaServiceError as exc:
                     errors.append(f"{item.id}: {exc}")
 
         await asyncio.gather(*(_worker(e) for e in emails))
         return synced_ids, errors
+
+    async def partial_update_email_acls(
+        self,
+        email_id: UUID | str,
+        security_group_ids: list[str],
+        collection_ids: list[str],
+    ) -> bool:
+        """Fast Vespa Partial Update (PUT assign) for email ACL attributes without re-embedding. Returns False if 404."""
+        url = self._doc_endpoint(self.settings.vespa_email_type, email_id)
+        payload = {
+            "fields": {
+                "security_group_ids": {"assign": list(security_group_ids)},
+                "collection_ids": {"assign": list(collection_ids)},
+            }
+        }
+        client = await self._get_client()
+        try:
+            resp = await client.put(url, params={"create": "false"}, json=payload)
+        except httpx.HTTPError as exc:
+            raise VespaServiceError(f"Failed to reach Vespa at {url}: {exc}") from exc
+
+        if resp.status_code == 404:
+            return False
+        if resp.status_code >= 400:
+            raise VespaServiceError(
+                f"Vespa email partial update failed ({resp.status_code}): {resp.text}"
+            )
+        return True
+
+    async def partial_update_emails_acls_batch(
+        self,
+        updates: list[tuple[UUID | str, list[str], list[str]]],
+        concurrency: int = 16,
+    ) -> tuple[int, int, list[str]]:
+        semaphore = asyncio.Semaphore(max(1, concurrency))
+        updated = 0
+        not_found = 0
+        errors: list[str] = []
+
+        async def _worker(email_id: UUID | str, sgs: list[str], cols: list[str]) -> None:
+            nonlocal updated, not_found
+            async with semaphore:
+                try:
+                    ok = await self.partial_update_email_acls(email_id, sgs, cols)
+                    if ok:
+                        updated += 1
+                    else:
+                        not_found += 1
+                except VespaServiceError as exc:
+                    errors.append(f"{email_id}: {exc}")
+
+        await asyncio.gather(*(_worker(eid, sgs, cols) for eid, sgs, cols in updates))
+        return updated, not_found, errors
 
     async def search_emails(
         self,
@@ -395,6 +549,7 @@ class VespaClient:
         snippet_chars: int = 300,
         deduplicate: bool = True,
         query_vector: list[float] | None = None,
+        security_group_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         doc_type = self.settings.vespa_email_type
         fetch_hits = min(limit * 4, 200) if deduplicate else limit
@@ -405,6 +560,10 @@ class VespaClient:
         if clean_query:
             match_clause, needs_embed = self._build_query_clause(ranking, fetch_hits)
             clauses.append(match_clause)
+
+        sg_clause = self._build_sg_yql_clause(security_group_ids)
+        if sg_clause:
+            clauses.append(sg_clause)
 
         if sender:
             # Convert "Phillip Allen" -> "phillip.*allen" or "Muthu" -> "muthu" for case-insensitive substring match on Vespa attribute.
@@ -518,6 +677,8 @@ class VespaClient:
                 "body_preview": body_text[:snippet_chars],
                 "has_attachments": bool(fields.get("has_attachments", False)),
                 "attachment_names": fields.get("attachment_names", []) or [],
+                "security_group_ids": fields.get("security_group_ids", []) or [],
+                "collection_ids": fields.get("collection_ids", []) or [],
                 "duplicate_folders": [],
                 "sent_at": sent_at_val,
             }
@@ -556,6 +717,7 @@ class VespaClient:
         doc_source: str | None = None,
         max_snippet_chars: int = 1200,
         query_vector: list[float] | None = None,
+        security_group_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         active_sources = sources or ["email", "doc"]
         started = time.perf_counter()
@@ -579,6 +741,7 @@ class VespaClient:
                         snippet_chars=max_snippet_chars,
                         deduplicate=True,
                         query_vector=query_vector,
+                        security_group_ids=security_group_ids,
                     ),
                 )
             )
@@ -592,6 +755,7 @@ class VespaClient:
                         limit=top_k,
                         ranking=mode,
                         query_vector=query_vector,
+                        security_group_ids=security_group_ids,
                     ),
                 )
             )

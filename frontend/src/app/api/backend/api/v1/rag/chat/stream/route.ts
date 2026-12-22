@@ -26,6 +26,15 @@ export async function POST(request: NextRequest) {
         ...(request.headers.get("x-request-id")
           ? { "X-Request-ID": request.headers.get("x-request-id")! }
           : {}),
+        ...(request.headers.get("x-mock-user-id")
+          ? { "X-Mock-User-Id": request.headers.get("x-mock-user-id")! }
+          : {}),
+        ...(request.headers.get("x-security-groups") !== null
+          ? { "X-Security-Groups": request.headers.get("x-security-groups")! }
+          : {}),
+        ...(request.headers.get("authorization")
+          ? { Authorization: request.headers.get("authorization")! }
+          : {}),
       },
       body: bodyText,
       signal: request.signal,

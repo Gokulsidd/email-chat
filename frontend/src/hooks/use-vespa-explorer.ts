@@ -42,6 +42,7 @@ export interface SingleExplorerInput {
   dateTo?: string;
   deduplicate: boolean;
   docSource?: string;
+  securityGroupIds?: readonly string[];
 }
 
 export interface SingleExplorerOutput {
@@ -61,6 +62,7 @@ export function useVespaSingleSearch() {
           ranking: docRanking,
           limit: input.limit,
           source: input.docSource,
+          securityGroupIds: input.securityGroupIds,
         });
         return { target: "doc", docResult, ranAt: Date.now() };
       }
@@ -77,6 +79,7 @@ export function useVespaSingleSearch() {
         dateFrom: input.dateFrom,
         dateTo: input.dateTo,
         deduplicate: input.deduplicate,
+        securityGroupIds: input.securityGroupIds,
       };
       const emailResult = await vespaApi.searchEmails(emailParams);
       return { target: "email", emailResult, ranAt: Date.now() };
@@ -97,6 +100,7 @@ export interface ArenaBenchmarkInput {
   dateTo?: string;
   deduplicate: boolean;
   docSource?: string;
+  securityGroupIds?: readonly string[];
 }
 
 export function useVespaArenaBenchmark() {
@@ -109,18 +113,21 @@ export function useVespaArenaBenchmark() {
             ranking: "bm25",
             limit: input.limit,
             source: input.docSource,
+            securityGroupIds: input.securityGroupIds,
           }),
           vespaApi.searchDocuments({
             query: input.query,
             ranking: "semantic",
             limit: input.limit,
             source: input.docSource,
+            securityGroupIds: input.securityGroupIds,
           }),
           vespaApi.searchDocuments({
             query: input.query,
             ranking: "hybrid",
             limit: input.limit,
             source: input.docSource,
+            securityGroupIds: input.securityGroupIds,
           }),
         ]);
         return {
@@ -144,6 +151,7 @@ export function useVespaArenaBenchmark() {
         dateFrom: input.dateFrom,
         dateTo: input.dateTo,
         deduplicate: input.deduplicate,
+        securityGroupIds: input.securityGroupIds,
       };
       const [bm25, semantic, hybrid] = await Promise.all([
         vespaApi.searchEmails({ ...common, ranking: "bm25" }),

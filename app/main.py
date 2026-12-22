@@ -6,7 +6,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import connectors, documents, emails, health, monitoring, rag, sync, vespa
+from app.api.routes import connectors, documents, emails, health, monitoring, rag, security, sync, vespa
 from app.core.config import get_settings
 from app.core.logging import RequestLoggingMiddleware, setup_logging
 from app.db.session import engine, init_db
@@ -66,6 +66,7 @@ app.include_router(connectors.router)
 app.include_router(vespa.router)
 app.include_router(sync.router)
 app.include_router(rag.router)
+app.include_router(security.router)
 
 
 @app.get("/", tags=["root"])

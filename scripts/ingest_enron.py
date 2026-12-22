@@ -29,12 +29,19 @@ async def run(args: argparse.Namespace) -> None:
         output: dict = {}
         async with AsyncSessionLocal() as db:
             if not args.sync_only:
+                col_slugs = (
+                    [c.strip() for c in args.collection_slugs.split(",") if c.strip()]
+                    if args.collection_slugs
+                    else None
+                )
                 ingest_result = await ingest_enron_incremental(
                     db=db,
                     csv_path=args.csv_path,
                     limit=args.limit,
                     chunk_size=args.chunk_size,
                     reset=args.reset,
+                    collection_slugs=col_slugs,
+                    auto_assign_collections=not args.no_auto_assign_collections,
                 )
                 cp = ingest_result["checkpoint"]
                 output["ingest"] = {
@@ -107,6 +114,16 @@ def main() -> None:
     parser.add_argument("--sync-limit", type=int, default=None, help="Max total emails to sync to Vespa")
     parser.add_argument("--sync-batch-size", type=int, default=1000, help="Emails per Vespa sync commit batch")
     parser.add_argument("--concurrency", type=int, default=8, help="Concurrent Vespa HTTP workers")
+    parser.add_argument(
+        "--collection-slugs",
+        default=None,
+        help="Optional comma-separated Collection slugs/UUIDs to assign every ingested row to.",
+    )
+    parser.add_argument(
+        "--no-auto-assign-collections",
+        action="store_true",
+        help="Disable POC deterministic mailbox -> collection routing during ingest.",
+    )
     args = parser.parse_args()
     asyncio.run(run(args))
 

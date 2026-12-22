@@ -87,6 +87,8 @@ export const connectorsApi = {
       chunkSize?: number;
       chunkOverlap?: number;
       syncToVespa?: boolean;
+      collectionIds?: readonly string[];
+      customMetadata?: Record<string, unknown>;
     },
     signal?: AbortSignal
   ): Promise<ConnectorUploadResult> {
@@ -98,6 +100,12 @@ export const connectorsApi = {
     if (options?.chunkSize) formData.append("chunk_size", String(options.chunkSize));
     if (options?.chunkOverlap !== undefined) {
       formData.append("chunk_overlap", String(options.chunkOverlap));
+    }
+    if (options?.collectionIds && options.collectionIds.length > 0) {
+      formData.append("collection_ids", options.collectionIds.join(","));
+    }
+    if (options?.customMetadata && Object.keys(options.customMetadata).length > 0) {
+      formData.append("custom_metadata", JSON.stringify(options.customMetadata));
     }
     formData.append("sync_to_vespa", String(options?.syncToVespa ?? true));
 

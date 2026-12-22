@@ -18,6 +18,7 @@ from app.core.config import get_settings
 from app.db.models import Document, Email, EmailAttachment, IngestionCheckpoint
 from app.db.session import AsyncSessionLocal
 from app.services.email_sync import sync_emails_to_vespa
+from app.services.security_acls import compute_document_acls_batch, compute_email_acls_batch
 from app.services.vespa import VespaServiceError, vespa_client
 
 logger = logging.getLogger(__name__)
@@ -121,10 +122,16 @@ class SyncManager:
         if not force_all:
             query = query.where(Document.vespa_synced.is_(False))
         docs = (await db.execute(query)).scalars().all()
+        doc_acls = await compute_document_acls_batch(db, [d.id for d in docs])
         synced = 0
         for doc in docs:
             try:
-                await vespa_client.upsert_document(doc)
+                cols, sgs = doc_acls.get(doc.id, ([], []))
+                await vespa_client.upsert_document(
+                    doc,
+                    security_group_ids=sgs,
+                    collection_ids=cols,
+                )
                 doc.vespa_synced = True
                 synced += 1
             except VespaServiceError as exc:
@@ -233,8 +240,11 @@ class SyncManager:
         ).scalars().all()
         if not rows:
             return
+        acls_map = await compute_email_acls_batch(db, [e.id for e in rows])
         synced_ids, errors = await vespa_client.upsert_emails_batch(
-            list(rows), concurrency=min(8, self.state.concurrency)
+            list(rows),
+            concurrency=min(8, self.state.concurrency),
+            acls_by_email_id=acls_map,
         )
         if synced_ids:
             await db.execute(

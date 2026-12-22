@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
-from app.db.models import Document, Email
+from app.core.security import SecurityContext
+from app.db.models import Document, DocumentCollection, Email, EmailCollection
 from app.schemas.rag import (
     AgentTraceStep,
     ChatHistoryMessage,
@@ -123,8 +124,13 @@ async def _fetch_full_records_from_postgres(
     db: AsyncSession,
     refs: list[PriorCitationRef],
     max_body_chars: int = 4000,
+    security: SecurityContext | None = None,
 ) -> list[RagContextItem]:
-    """Hydrate exact Email (with attachments) and Document records from PostgreSQL."""
+    """Hydrate exact Email (with attachments) and Document records from PostgreSQL (SG-scoped)."""
+    if security is not None and not security.effective_collection_ids:
+        return []
+    allowed_col_ids = list(security.effective_collection_ids) if security is not None else None
+
     email_uuids: list[UUID] = []
     doc_uuids: list[UUID] = []
     for ref in refs:
@@ -139,20 +145,26 @@ async def _fetch_full_records_from_postgres(
 
     email_map: dict[str, Email] = {}
     if email_uuids:
-        rows = (
-            await db.execute(
-                select(Email)
-                .options(selectinload(Email.attachments))
-                .where(Email.id.in_(email_uuids))
+        eq = select(Email).options(selectinload(Email.attachments)).where(Email.id.in_(email_uuids))
+        if allowed_col_ids is not None:
+            eq = (
+                eq.join(EmailCollection, EmailCollection.email_id == Email.id)
+                .where(EmailCollection.collection_id.in_(allowed_col_ids))
+                .distinct()
             )
-        ).scalars().all()
+        rows = (await db.execute(eq)).scalars().all()
         email_map = {str(r.id): r for r in rows}
 
     doc_map: dict[str, Document] = {}
     if doc_uuids:
-        rows = (
-            await db.execute(select(Document).where(Document.id.in_(doc_uuids)))
-        ).scalars().all()
+        dq = select(Document).where(Document.id.in_(doc_uuids))
+        if allowed_col_ids is not None:
+            dq = (
+                dq.join(DocumentCollection, DocumentCollection.document_id == Document.id)
+                .where(DocumentCollection.collection_id.in_(allowed_col_ids))
+                .distinct()
+            )
+        rows = (await db.execute(dq)).scalars().all()
         doc_map = {str(r.id): r for r in rows}
 
     items: list[RagContextItem] = []
@@ -553,13 +565,18 @@ async def _synthesize_answer(
     return _extractive_fallback(question, contexts, is_followup), "extractive_fallback", "deterministic"
 
 
-async def run_agentic_rag(req: RagChatRequest, db: AsyncSession | None = None) -> RagChatResponse:
+async def run_agentic_rag(
+    req: RagChatRequest,
+    db: AsyncSession | None = None,
+    security: SecurityContext | None = None,
+) -> RagChatResponse:
     settings = get_settings()
+    sg_slugs: list[str] | None = list(security.effective_sg_slugs) if security is not None else None
     if settings.rag_agent_mode.lower() == "langgraph":
         try:
             from app.agent.graph import run_langgraph_agent
 
-            lg_response = await run_langgraph_agent(req, db=db)
+            lg_response = await run_langgraph_agent(req, db=db, security=security)
             if lg_response is not None:
                 return lg_response
         except Exception as exc:
@@ -598,7 +615,7 @@ async def run_agentic_rag(req: RagChatRequest, db: AsyncSession | None = None) -
             )
         )
         fetch_start = time.perf_counter()
-        citations = await _fetch_full_records_from_postgres(db, followup_refs)
+        citations = await _fetch_full_records_from_postgres(db, followup_refs, security=security)
         trace.append(
             AgentTraceStep(
                 step=step_num,
@@ -642,6 +659,7 @@ async def run_agentic_rag(req: RagChatRequest, db: AsyncSession | None = None) -
                     ranking="recency_bm25",
                     snippet_chars=1200,
                     deduplicate=True,
+                    security_group_ids=sg_slugs,
                 )
                 contexts = [
                     {
@@ -679,6 +697,7 @@ async def run_agentic_rag(req: RagChatRequest, db: AsyncSession | None = None) -
                 has_attachments=call["has_attachments"],
                 doc_source=call["doc_source"],
                 max_snippet_chars=1200,
+                security_group_ids=sg_slugs,
             )
             return call, res
 
@@ -729,6 +748,7 @@ async def run_agentic_rag(req: RagChatRequest, db: AsyncSession | None = None) -
                 sources=list(req.sources) if req.sources else ["email", "doc"],
                 top_k=req.top_k,
                 max_snippet_chars=1200,
+                security_group_ids=sg_slugs,
             )
             trace.append(
                 AgentTraceStep(
@@ -799,6 +819,7 @@ def _format_sse(event: str, payload: dict[str, Any]) -> str:
 async def stream_agentic_rag(
     req: RagChatRequest,
     db: AsyncSession | None = None,
+    security: SecurityContext | None = None,
 ) -> AsyncIterator[str]:
     """Stream real-time agent thinking status, trace steps, citations, and LLM tokens as SSE."""
     queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
@@ -822,7 +843,9 @@ async def stream_agentic_rag(
                 try:
                     from app.agent.graph import run_langgraph_agent
 
-                    result = await run_langgraph_agent(req, db=db, on_event=_push)
+                    result = await run_langgraph_agent(
+                        req, db=db, security=security, on_event=_push
+                    )
                 except Exception as exc:
                     logger.warning(
                         "LangGraph streaming agent failed (%s); falling back to classic RAG pipeline.",
@@ -837,7 +860,7 @@ async def stream_agentic_rag(
                         "label": f"Running Vespa {req.mode.upper()} retrieval...",
                     },
                 )
-                result = await run_agentic_rag(req, db=db)
+                result = await run_agentic_rag(req, db=db, security=security)
                 for step in result.agent_trace:
                     _push("trace", step.model_dump())
                 if result.citations:

@@ -58,6 +58,14 @@ class ConnectorEmailInput(BaseModel):
 class ConnectorIngestRequest(BaseModel):
     documents: list[ConnectorDocumentInput] = Field(default_factory=list)
     emails: list[ConnectorEmailInput] = Field(default_factory=list)
+    collection_ids: list[str] = Field(
+        default_factory=list,
+        description="Optional Collection UUIDs or slugs to assign ingested documents/emails to.",
+    )
+    custom_metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Optional dynamic collection-level metadata attached to ingested records.",
+    )
     chunk_long_documents: bool = False
     chunk_size: int = Field(default=1200, ge=200, le=8000)
     chunk_overlap: int = Field(default=200, ge=0, le=2000)

@@ -359,6 +359,33 @@ vespa-poc/
 - **UI Phase 5 (`/monitor` — `monitor-console.tsx`, `use-monitor.ts`)**: Live KPI strip (`uptime`, `total_requests`, `avg_latency`, `error_rate` + Postgres/Vespa health), per-route latency/status table, and secret-redacted structured log ring buffer with level pills, logger search, clickable `X-Request-ID` trace filtering, copy logs, and `3s`/`10s`/`Paused` polling. All 6 UI routes are now 100% live (`ready: true`).
 - **Docs Taxonomy & Modular Remote DevOps Series (`docs/`)**: Organized all markdown docs out of repo root (leaving only `README.md`, `VERSIONS.md`, `VERSION`) into `docs/devops/`, `docs/architecture/`, and `docs/project/` with a `docs/README.md` hub, and authored 5 focused beginner-to-pro DevOps guides (`01` Linux Server, `02` WinSCP/`.ppk`/SCP/VS Code, `03` Shared-Server Safe Docker + `mem_limit`, `04` Server Git Workflow, `05` Safe Shared-Server Vespa Deployment & End-Product URL).
 
+### Iteration 11 — Security Group (SG) Scoped Search: Phases 1–5 Complete & Verified (`2026-12-22`)
+- **Design Plan & Lead Review Doc**: Authored [`docs/architecture/SECURITY_GROUP_SEARCH_PLAN.md`](../architecture/SECURITY_GROUP_SEARCH_PLAN.md) capturing all 11 architecture decisions, open lead trade-offs (Vespa denormalized `security_group_ids` + Partial Updates vs. query-time `SG -> Collection` Postgres resolution, dynamic email/document metadata indexing, cross-SG dedup, IdP group-overage claims), and the 80k+400k ingestion/backfill strategy.
+- **Phase 1 — PostgreSQL Models, Pluggable Fail-Closed Auth & Security APIs**:
+  - Added 7 new tables (`security_groups`, `collections`, `security_group_collections`, `email_collections` + `custom_metadata`, `document_collections` + `custom_metadata`, and POC-only `mock_users` / `mock_user_security_groups`) in `app/db/models.py` (zero destructive changes to existing 86k `emails` / `documents` tables).
+  - Built pluggable fail-closed `app/core/security.py` (`AUTH_MODE=mock|oidc`, `get_security_context`, `narrow_security_context`, `validate_safe_acl_token`) enforcing `401` on missing user, `403` on unauthorized SG tamper, and `422` on empty SG selection.
+  - Added `/api/v1/security/*` (`app/api/routes/security.py`, `app/schemas/security.py`): `GET /mock-users`, `GET /me`, `GET/POST /groups`, `PUT /groups/{id}/collections`, `GET/POST /collections`, `POST /collections/{id}/assign`, and POC-only `POST /poc/seed-and-backfill`.
+- **Phase 2 — Vespa ACL Schema (`fast-search`) & Fast Partial-Update Sync**:
+  - Upgraded `vespa/app/schemas/email.sd` and `doc.sd` with `security_group_ids: array<string>` (`attribute: fast-search`), `collection_ids: array<string>` (`attribute: fast-search`), and `metadata_json` summary on `email.sd`. Hot-swapped live via `vespa-init` (**Session 57**: `restart=[]`, `refeed=[]`, `reindex=[]`).
+  - Upgraded `app/services/vespa.py` with `PUT /document/v1/...` **Partial Updates** (`assign` on `security_group_ids` & `collection_ids` — skips ONNX embedding!), Vespa 8 YQL `security_group_ids in (...)` pre-filtering (fail-closed `ValueError` on empty list), and ACL-populated `upsert_email` / `upsert_document` wired into `email_sync.py`, `sync_manager.py`, `vespa.py`, and `connectors/registry.py`.
+- **POC-ONLY Seeding, Backfill & 400k+ Ingestion Strategies (Saved for Potential Production Reference)**:
+  - **Note**: The demo personas (`priya`, `arjun`, `meera`, `gokul`), 5 SGs (`sg-executive`, `sg-finance`, `sg-legal`, `sg-operations`, `sg-engineering`), 8 M:N collections, and deterministic `mailbox` SHA-256 routing (`app/services/security_acls.py` + `scripts/seed_security_groups.py`) are **POC-only** — kept here because the underlying patterns are directly reusable in production:
+    1. **Zero-Re-Embedding ACL Backfill Pattern**: Keyset-paginated Postgres `email_collections` anti-join backfill (`86,007` emails -> `88,743` M:N links in **`18.59 s`**) + batched concurrent Vespa `PUT` Partial Updates (`86,007/86,007` emails + `2/2` docs patched in **`268.65 s`**, `~320 docs/sec`, **`0` not_found**, **`0` errors** — >12× faster than full re-embedding).
+    2. **Single-Transaction Collection Tagging During Bulk Ingestion**: Extended `app/services/enron.py` (`_flush_chunk`) + `scripts/ingest_enron.py` (`--collection-slugs` / `--auto-assign-collections`) + `POST /api/v1/emails/ingest/enron` so the remaining **400k+ Enron rows** get `email_collections` rows in the same DB transaction as `Email` + `EmailAttachment`, then sync embeddings + ACLs to Vespa in **1 single pass**.
+    3. **User-Chosen Collections & Dynamic Metadata on Upload/Ingest**: Extended `POST /api/v1/connectors/{source}/upload` & `/ingest` to accept `collection_ids` + dynamic `custom_metadata` JSON and write Vespa ACLs immediately.
+- **Verified Live (All Checks Passed, Local Only — Not Pushed to Git)**:
+  - `GET /api/v1/security/me`: `401` (no header), `403` (Priya tampering `sg-engineering`), `422` (empty SG), `200` (Priya -> `47,464` distinct accessible emails across `sg-legal` + `sg-finance` with shared M:N dedup, `2` docs).
+  - Live Vespa YQL `security_group_ids in (...)` on `86,007` emails: `sg-finance` (`5,669` hits, `0` leaks), `sg-finance + sg-legal` (`5,796` hits, `89.1 ms`, `0` leaks), `sg-engineering` (`443` hits, `0` leaks), `doc` procurement query (`1` hit in `sg-finance` vs `0` hits in `sg-operations`), empty `[]` list raises fail-closed `ValueError`.
+- **Phase 3 — Full Backend Security Boundary Enforcement**:
+  - Enforced fail-closed `SecurityContext` (`X-Mock-User-Id` + subset-validated `security_group_ids`) across `app/api/routes/rag.py` (`/chat`, `/chat/stream`, `/retrieve`), `vespa.py` (`/emails/search`, `/search`), `emails.py` (`/stats`, `GET /emails`, `GET /emails/{id}`), `documents.py`, `connectors.py` (validates target upload collections), `app/agent/tools.py` (`search_emails`, `search_documents`, `get_full_records`, `get_corpus_stats`), `app/agent/graph.py`, and `app/services/agentic_rag.py` (classic fallback + Postgres hydration never drop SGs).
+- **Phase 4 — Frontend Persona Switcher, Multi-Select SG Dropdown & Explorer Alignment**:
+  - Added `security.api.ts`, `security-store.ts` (sessionStorage-persisted persona + active SG subset), `use-security.ts`, user-isolated sessions in `chat-store.ts`, `X-Mock-User-Id` injection in `client-pool.ts`, and header forwarding in `/api/backend/api/v1/rag/chat/stream/route.ts`.
+  - Built `MockUserSwitcher` in global `AppShell` header (switching user isolates chat history, closes Evidence Drawer, resets SG filter to new user's authorized groups) and `SecurityGroupSelector` in both `ChatWorkspace` and `SearchExplorer` (multi-select with `"All my groups"`, per-SG collection & email/doc counts, fail-closed disabled composer at 0 SGs, plus target-collection picker on file upload in `ChatComposer`).
+- **Phase 5 — End-to-End Security Verification Passed (Local Containers, Zero Git Push)**:
+  - `tsc --noEmit` (`0` errors), `next lint` (`0` warnings), Next.js Docker build (`10/10` routes, HTTP `200` on `/`, `/explorer`, `/connectors`, `/sync`).
+  - Fail-closed negative checks: unauthenticated `401` on API & Next.js SSE proxy; SG tamper (`arjun` requesting `sg-legal`) `403` on SSE proxy & Explorer; empty `security_group_ids: []` `422` on SSE proxy; Evidence Drawer (`GET /api/v1/emails/{legal_id}`) `403` for `arjun` vs `200` for `priya`.
+  - Scoped metrics & live streaming: `arjun` (`28,162` emails, `0` docs) < `priya` (`47,464` emails, `2` docs) < `gokul` (`86,007` emails); live Next.js SSE stream (`priya`, `sg-finance`) delivered `488` events, `3` citations, `provider=groq`, and `agent_trace` strictly recording `security_groups=['sg-finance']`.
+
 ---
 
 ## 6. Quick Runtime Reference (Temp Memory)
@@ -375,6 +402,10 @@ vespa-poc/
   - `GET http://localhost:8000/api/v1/emails/stats` | `GET http://localhost:8000/api/v1/emails/checkpoint`
 - **Re-stage CSV if Volume Was Wiped (`down -v`)**:
   - `docker cp "enron email dataset\emails.csv" vespa-poc-api:/data/enron/emails.csv`
+- **POC Security Group Seed & Fast Vespa Partial-Update Backfill (Zero Re-Embedding)**:
+  - `docker compose exec api python scripts/seed_security_groups.py --sync-vespa-acls --concurrency 24`
+- **Ingest Next 400k+ Enron Batch with Explicit or Auto Collection Routing + Single-Pass Vespa Sync**:
+  - `docker compose exec api python scripts/ingest_enron.py --limit 50000 --chunk-size 1000 --sync --sync-batch-size 1000` (uses POC deterministic mailbox routing; pass `--collection-slugs col-enron-trading` for explicit target collection)
 
 ---
 

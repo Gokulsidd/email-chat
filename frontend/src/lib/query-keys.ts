@@ -26,4 +26,9 @@ export const queryKeys = {
     logs: (filters: Record<string, unknown>) =>
       [...queryKeys.monitor.all, "logs", filters] as const,
   },
+  security: {
+    all: ["security"] as const,
+    mockUsers: () => [...queryKeys.security.all, "mock-users"] as const,
+    me: (username: string) => [...queryKeys.security.all, "me", username] as const,
+  },
 } as const;

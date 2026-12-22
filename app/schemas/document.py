@@ -76,6 +76,8 @@ class VespaSearchHit(BaseModel):
     content: str
     source: str
     doc_metadata: dict[str, Any]
+    security_group_ids: list[str] = Field(default_factory=list)
+    collection_ids: list[str] = Field(default_factory=list)
     created_at: int | None = None
     updated_at: int | None = None
 

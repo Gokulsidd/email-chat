@@ -5,7 +5,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Email, EmailAttachment, IngestionCheckpoint
+from app.core.security import SecurityContext, get_security_context
+from app.db.models import Email, EmailAttachment, EmailCollection, IngestionCheckpoint
 from app.db.session import get_db
 from app.schemas.email import (
     EmailDetailRead,
@@ -44,14 +45,29 @@ async def ingest_enron_batch(
         default=False,
         description="Also sync unsynced Postgres emails into Vespa immediately after ingestion.",
     ),
+    collection_slugs: str | None = Query(
+        default=None,
+        description="Optional comma-separated Collection slugs/UUIDs to assign ingested rows to.",
+    ),
+    auto_assign_collections: bool = Query(
+        default=True,
+        description="POC deterministic mailbox -> collection auto-routing when collection_slugs is omitted.",
+    ),
     db: AsyncSession = Depends(get_db),
 ) -> EnronIngestResponse:
     try:
+        parsed_cols = (
+            [c.strip() for c in collection_slugs.split(",") if c.strip()]
+            if collection_slugs
+            else None
+        )
         result = await ingest_enron_incremental(
             db=db,
             limit=limit,
             chunk_size=chunk_size,
             reset=reset,
+            collection_slugs=parsed_cols,
+            auto_assign_collections=auto_assign_collections,
         )
     except FileNotFoundError as exc:
         raise HTTPException(
@@ -97,33 +113,83 @@ async def get_enron_checkpoint(
 
 
 @router.get("/stats", response_model=EmailStatsResponse)
-async def get_email_stats(db: AsyncSession = Depends(get_db)) -> EmailStatsResponse:
+async def get_email_stats(
+    security: SecurityContext = Depends(get_security_context),
+    db: AsyncSession = Depends(get_db),
+) -> EmailStatsResponse:
+    allowed_col_ids = list(security.effective_collection_ids)
+    if not allowed_col_ids:
+        checkpoint = await db.get(IngestionCheckpoint, "enron_csv")
+        return EmailStatsResponse(
+            total_emails=0,
+            vespa_synced=0,
+            vespa_unsynced=0,
+            emails_with_attachments=0,
+            total_attachments=0,
+            earliest_sent_at=None,
+            latest_sent_at=None,
+            top_senders=[],
+            checkpoint=(
+                IngestionCheckpointRead.model_validate(checkpoint) if checkpoint else None
+            ),
+        )
+
+    allowed_email_subq = (
+        select(EmailCollection.email_id)
+        .where(EmailCollection.collection_id.in_(allowed_col_ids))
+        .distinct()
+        .subquery()
+    )
+
     total_emails = (
-        await db.execute(select(func.count()).select_from(Email))
+        await db.execute(
+            select(func.count())
+            .select_from(Email)
+            .where(Email.id.in_(select(allowed_email_subq.c.email_id)))
+        )
     ).scalar_one()
     vespa_synced = (
         await db.execute(
-            select(func.count()).select_from(Email).where(Email.vespa_synced.is_(True))
+            select(func.count())
+            .select_from(Email)
+            .where(
+                Email.id.in_(select(allowed_email_subq.c.email_id)),
+                Email.vespa_synced.is_(True),
+            )
         )
     ).scalar_one()
     emails_with_attachments = (
         await db.execute(
             select(func.count())
             .select_from(Email)
-            .where(Email.has_attachments.is_(True))
+            .where(
+                Email.id.in_(select(allowed_email_subq.c.email_id)),
+                Email.has_attachments.is_(True),
+            )
         )
     ).scalar_one()
     total_attachments = (
-        await db.execute(select(func.count()).select_from(EmailAttachment))
+        await db.execute(
+            select(func.count())
+            .select_from(EmailAttachment)
+            .where(EmailAttachment.email_id.in_(select(allowed_email_subq.c.email_id)))
+        )
     ).scalar_one()
     earliest_sent, latest_sent = (
-        await db.execute(select(func.min(Email.sent_at), func.max(Email.sent_at)))
+        await db.execute(
+            select(func.min(Email.sent_at), func.max(Email.sent_at)).where(
+                Email.id.in_(select(allowed_email_subq.c.email_id))
+            )
+        )
     ).one()
 
     top_sender_rows = (
         await db.execute(
             select(Email.sender, func.count().label("cnt"))
-            .where(Email.sender != "")
+            .where(
+                Email.id.in_(select(allowed_email_subq.c.email_id)),
+                Email.sender != "",
+            )
             .group_by(Email.sender)
             .order_by(func.count().desc())
             .limit(10)
@@ -159,10 +225,25 @@ async def list_emails(
     q: str | None = Query(default=None, description="PostgreSQL ILIKE search on subject/body"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    security: SecurityContext = Depends(get_security_context),
     db: AsyncSession = Depends(get_db),
 ) -> EmailListResponse:
-    base_query = select(Email)
-    count_query = select(func.count()).select_from(Email)
+    allowed_col_ids = list(security.effective_collection_ids)
+    if not allowed_col_ids:
+        return EmailListResponse(total=0, limit=limit, offset=offset, items=[])
+
+    allowed_email_subq = (
+        select(EmailCollection.email_id)
+        .where(EmailCollection.collection_id.in_(allowed_col_ids))
+        .distinct()
+        .subquery()
+    )
+    base_query = select(Email).where(Email.id.in_(select(allowed_email_subq.c.email_id)))
+    count_query = (
+        select(func.count())
+        .select_from(Email)
+        .where(Email.id.in_(select(allowed_email_subq.c.email_id)))
+    )
 
     filters = []
     if sender:
@@ -203,16 +284,34 @@ async def list_emails(
 @router.get("/{email_id}", response_model=EmailDetailRead)
 async def get_email_detail(
     email_id: UUID,
+    security: SecurityContext = Depends(get_security_context),
     db: AsyncSession = Depends(get_db),
 ) -> Email:
+    allowed_col_ids = list(security.effective_collection_ids)
+    if not allowed_col_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: no accessible collections.",
+        )
     row = (
         await db.execute(
             select(Email)
+            .join(EmailCollection, EmailCollection.email_id == Email.id)
             .options(selectinload(Email.attachments))
-            .where(Email.id == email_id)
+            .where(
+                Email.id == email_id,
+                EmailCollection.collection_id.in_(allowed_col_ids),
+            )
+            .distinct()
         )
     ).scalar_one_or_none()
     if row is None:
+        exists = await db.scalar(select(Email.id).where(Email.id == email_id))
+        if exists is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: email is outside your active Security Groups.",
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Email not found",

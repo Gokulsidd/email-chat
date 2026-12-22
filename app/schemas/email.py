@@ -123,6 +123,8 @@ class VespaEmailSearchHit(BaseModel):
     body_preview: str
     has_attachments: bool
     attachment_names: list[str] = Field(default_factory=list)
+    security_group_ids: list[str] = Field(default_factory=list)
+    collection_ids: list[str] = Field(default_factory=list)
     duplicate_folders: list[str] = Field(default_factory=list)
     sent_at: int | None = None
 

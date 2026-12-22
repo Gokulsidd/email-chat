@@ -26,9 +26,11 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SearchMode } from "@/config/constants";
 import { useQuickUploadMutation } from "@/hooks/use-rag-chat";
+import { useAccessibleCollections } from "@/hooks/use-security";
 import { cn } from "@/lib/utils";
 import type { NormalizedApiError } from "@/services/adapters/response-adapter";
 import { useChatStore } from "@/store/chat-store";
+import { useSecurityStore } from "@/store/security-store";
 import { useUiStore } from "@/store/ui-store";
 
 export interface ChatFilterOverrides {
@@ -46,6 +48,7 @@ interface ChatComposerProps {
   externalDraft?: string | null;
   onExternalDraftConsumed?: () => void;
   corpusCountLabel?: string;
+  disabledReason?: string | null;
 }
 
 interface SlashCommandItem {
@@ -128,6 +131,7 @@ export function ChatComposer({
   externalDraft,
   onExternalDraftConsumed,
   corpusCountLabel,
+  disabledReason,
 }: ChatComposerProps) {
   const router = useRouter();
   const [text, setText] = useState("");
@@ -151,6 +155,21 @@ export function ChatComposer({
   const attachmentsOnly = useUiStore((s) => s.attachmentsOnly);
   const setAttachmentsOnly = useUiStore((s) => s.setAttachmentsOnly);
   const createSession = useChatStore((s) => s.createSession);
+
+  const accessibleCollections = useAccessibleCollections();
+  const selectedUploadCollectionSlug = useSecurityStore((s) => s.selectedUploadCollectionSlug);
+  const setSelectedUploadCollectionSlug = useSecurityStore(
+    (s) => s.setSelectedUploadCollectionSlug
+  );
+  const effectiveUploadCollection = useMemo(() => {
+    if (
+      selectedUploadCollectionSlug &&
+      accessibleCollections.some((c) => c.slug === selectedUploadCollectionSlug)
+    ) {
+      return selectedUploadCollectionSlug;
+    }
+    return accessibleCollections[0]?.slug ?? "";
+  }, [accessibleCollections, selectedUploadCollectionSlug]);
 
   const uploadMutation = useQuickUploadMutation();
 
@@ -336,7 +355,7 @@ export function ChatComposer({
 
   const submit = () => {
     const trimmed = text.trim();
-    if (!trimmed || isPending) return;
+    if (!trimmed || isPending || disabledReason) return;
 
     if (trimmed.startsWith("/")) {
       if (handleInlineSlashWithArg(trimmed)) {
@@ -406,9 +425,25 @@ export function ChatComposer({
 
   const uploadFile = async (file: File) => {
     setUploadNotice(null);
+    if (!effectiveUploadCollection) {
+      setUploadNotice({
+        text: "Select at least one Security Group before uploading files.",
+        isError: true,
+      });
+      return;
+    }
+    const targetColName =
+      accessibleCollections.find((c) => c.slug === effectiveUploadCollection)?.name ??
+      effectiveUploadCollection;
     try {
-      await uploadMutation.mutateAsync({ sourceSystem: "onedrive", file });
-      setUploadNotice({ text: `Indexed "${file.name}" into PostgreSQL & Vespa` });
+      await uploadMutation.mutateAsync({
+        sourceSystem: "onedrive",
+        file,
+        collectionIds: [effectiveUploadCollection],
+      });
+      setUploadNotice({
+        text: `Indexed "${file.name}" into "${targetColName}" (PostgreSQL & Vespa)`,
+      });
       setTimeout(() => setUploadNotice(null), 5000);
     } catch (err) {
       const normalized = err as NormalizedApiError;
@@ -434,6 +469,13 @@ export function ChatComposer({
   return (
     <div className="shrink-0 bg-background px-4 pb-3 pt-2 sm:px-6">
       <div className="relative mx-auto max-w-[780px]">
+        {/* Fail-Closed Security Group Warning */}
+        {disabledReason ? (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
+            <span>{disabledReason}</span>
+          </div>
+        ) : null}
+
         {/* Upload Toast */}
         {uploadNotice ? (
           <div
@@ -639,7 +681,7 @@ export function ChatComposer({
 
           {/* Collapsible Structured Filter Bar */}
           {filtersOpen ? (
-            <div className="grid gap-2 border-b border-border bg-background/50 px-3 py-2.5 sm:grid-cols-5">
+            <div className="grid gap-2 border-b border-border bg-background/50 px-3 py-2.5 sm:grid-cols-6">
               <input
                 name="filterSender"
                 type="text"
@@ -683,6 +725,25 @@ export function ChatComposer({
                 <option value="onedrive">OneDrive</option>
                 <option value="laserfiche">Laserfiche</option>
                 <option value="manual">Manual upload</option>
+              </select>
+              <select
+                name="uploadCollection"
+                value={effectiveUploadCollection}
+                onChange={(e) => setSelectedUploadCollectionSlug(e.target.value)}
+                aria-label="Target collection for uploads"
+                title="Target Collection for uploaded files"
+                disabled={accessibleCollections.length === 0}
+                className="h-7 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus:border-border-strong focus:outline-none disabled:opacity-40"
+              >
+                {accessibleCollections.length === 0 ? (
+                  <option value="">No upload collection</option>
+                ) : (
+                  accessibleCollections.map((col) => (
+                    <option key={col.id} value={col.slug}>
+                      Upload → {col.name}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           ) : null}
@@ -815,7 +876,7 @@ export function ChatComposer({
               ) : (
                 <button
                   type="submit"
-                  disabled={!text.trim()}
+                  disabled={!text.trim() || Boolean(disabledReason)}
                   aria-label="Send message"
                   className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-accent-foreground transition-opacity hover:opacity-90 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
                 >
