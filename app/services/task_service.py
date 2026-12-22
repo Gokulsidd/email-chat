@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect as sa_inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -262,10 +262,26 @@ def _compute_sla(task: Task, now: datetime) -> tuple[str, bool, int, str | None,
     return "on_track", False, 0, None, dwell_hours
 
 
+def _safe_rel_list(obj: Any, attr: str) -> list[Any]:
+    """Read an ORM collection relationship without ever triggering an async lazy-load."""
+    if attr in sa_inspect(obj).unloaded:
+        return []
+    return list(getattr(obj, attr) or [])
+
+
+def _safe_rel_obj(obj: Any, attr: str) -> Any:
+    """Read an ORM scalar relationship without ever triggering an async lazy-load."""
+    if attr in sa_inspect(obj).unloaded:
+        return None
+    return getattr(obj, attr)
+
+
 def _to_summary(task: Task, now: datetime, semantic_score: float | None = None) -> TaskSummaryItem:
     sla_status, is_overdue, overdue_days, aging_bucket, dwell_hours = _compute_sla(task, now)
-    em = task.task_email
-    subtasks = list(task.subtasks or [])
+    em = _safe_rel_obj(task, "task_email")
+    subtasks = _safe_rel_list(task, "subtasks")
+    linked_docs = _safe_rel_list(task, "linked_documents")
+    activities = _safe_rel_list(task, "activities")
     sub_done = sum(1 for st in subtasks if st.status == "completed")
     preview = ((em.body if em else task.description) or "").strip().replace("\r\n", "\n")
     preview = " ".join(preview.split())[:180]
@@ -299,8 +315,8 @@ def _to_summary(task: Task, now: datetime, semantic_score: float | None = None) 
         attachment_count=len(em.attachments or []) if em else 0,
         subtask_count=len(subtasks),
         subtask_completed_count=sub_done,
-        linked_doc_count=len(task.linked_documents or []),
-        activity_count=len(task.activities or []),
+        linked_doc_count=len(linked_docs),
+        activity_count=len(activities),
         due_at=task.due_at,
         created_at=task.created_at,
         updated_at=task.updated_at,
@@ -311,8 +327,8 @@ def _to_summary(task: Task, now: datetime, semantic_score: float | None = None) 
 def _to_detail(task: Task, now: datetime) -> TaskDetailResponse:
     base = _to_summary(task, now)
     em_detail: TaskEmailDetail | None = None
-    if task.task_email is not None:
-        em = task.task_email
+    em = _safe_rel_obj(task, "task_email")
+    if em is not None:
         em_detail = TaskEmailDetail(
             id=str(em.id),
             thread_key=em.thread_key,
@@ -333,7 +349,7 @@ def _to_detail(task: Task, now: datetime) -> TaskDetailResponse:
             received_at=em.received_at,
         )
 
-    subtasks = [_to_summary(st, now) for st in sorted(task.subtasks or [], key=lambda x: x.created_at)]
+    subtasks = [_to_summary(st, now) for st in sorted(_safe_rel_list(task, "subtasks"), key=lambda x: x.created_at)]
     activities = [
         TaskActivityItem(
             id=str(act.id),
@@ -347,7 +363,7 @@ def _to_detail(task: Task, now: datetime) -> TaskDetailResponse:
             ai_assisted=act.ai_assisted,
             created_at=act.created_at,
         )
-        for act in sorted(task.activities or [], key=lambda x: x.created_at, reverse=True)
+        for act in sorted(_safe_rel_list(task, "activities"), key=lambda x: x.created_at, reverse=True)
     ]
     linked_docs = [
         TaskLinkedDocItem(
@@ -359,7 +375,7 @@ def _to_detail(task: Task, now: datetime) -> TaskDetailResponse:
             linked_by=ld.linked_by,
             created_at=ld.created_at,
         )
-        for ld in sorted(task.linked_documents or [], key=lambda x: x.created_at, reverse=True)
+        for ld in sorted(_safe_rel_list(task, "linked_documents"), key=lambda x: x.created_at, reverse=True)
     ]
 
     return TaskDetailResponse(
@@ -758,11 +774,15 @@ async def resolve_task_by_id_or_key(
     security: SecurityContext,
 ) -> Task:
     clean = (task_ref or "").strip()
-    stmt = select(Task).options(
-        selectinload(Task.task_email),
-        selectinload(Task.subtasks),
-        selectinload(Task.activities),
-        selectinload(Task.linked_documents),
+    stmt = (
+        select(Task)
+        .options(
+            selectinload(Task.task_email),
+            selectinload(Task.subtasks),
+            selectinload(Task.activities),
+            selectinload(Task.linked_documents),
+        )
+        .execution_options(populate_existing=True)
     )
     task: Task | None = None
     try:
