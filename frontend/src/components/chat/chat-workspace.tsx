@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   Check,
+  Compass,
   Copy,
   FileText,
   Mail,
@@ -285,14 +287,25 @@ export function ChatWorkspace() {
                 ))}
               </div>
 
-              <p className="font-mono text-[11px] text-muted-foreground">
-                Tips: type <span className="text-foreground">/</span> for commands (
-                <span className="text-foreground">/sender</span>,{" "}
-                <span className="text-foreground">/to</span>,{" "}
-                <span className="text-foreground">/date</span>),{" "}
-                <span className="text-foreground">@</span> for context, or press{" "}
-                <span className="text-foreground">Ctrl+K</span> to jump anywhere.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground">
+                <p>
+                  Tips: type <span className="text-foreground">/</span> for commands (
+                  <span className="text-foreground">
+                    {mounted && taskOsEnabled ? "/triage, /dashboard, /handoff" : "/sender, /to, /date"}
+                  </span>
+                  ), <span className="text-foreground">@</span> for context, or{" "}
+                  <span className="text-foreground">Ctrl+K</span> to jump anywhere.
+                </p>
+                {mounted && taskOsEnabled ? (
+                  <Link
+                    href="/tasks?tour=1"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-sans text-[11px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover"
+                  >
+                    <Compass className="h-3 w-3 text-sky-400" />
+                    60-sec Task OS Tour
+                  </Link>
+                ) : null}
+              </div>
             </div>
           </div>
         ) : (

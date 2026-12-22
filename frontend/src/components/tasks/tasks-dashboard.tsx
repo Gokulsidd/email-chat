@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Area,
@@ -20,14 +20,18 @@ import {
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
+  BarChart3,
   Building2,
   CheckCircle2,
   Clock,
+  Compass,
   ExternalLink,
+  FileText,
   GitBranch,
   Inbox,
-  Layers,
   Lightbulb,
+  Mail,
   Paperclip,
   RefreshCw,
   Search,
@@ -35,6 +39,7 @@ import {
   Sparkles,
   User,
   Users,
+  Wand2,
   X,
 } from "lucide-react";
 
@@ -47,6 +52,10 @@ import {
   TaskSlaBadge,
   TaskStatusBadge,
 } from "@/components/tasks/task-badges";
+import {
+  TaskWalkthroughModal,
+  type TasksSubTab,
+} from "@/components/tasks/task-walkthrough-modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useTaskAnalytics, useTaskCapabilities, useTaskList } from "@/hooks/use-tasks";
 import { cn } from "@/lib/utils";
@@ -65,16 +74,95 @@ const TOOLTIP_STYLE = {
   color: "var(--foreground)",
 };
 
+const AI_PLAYBOOKS = [
+  {
+    id: "triage",
+    title: "AI Bulk Triage Unassigned Queue",
+    legacy: "Legacy: 45 min reading emails & picking assignees 1-by-1",
+    impact: "AI: 10 sec load-balanced matrix with 1-click approval",
+    description:
+      "Classifies unassigned Accounting, Payment & IssuesPC emails by urgency, matches teams, and picks the least-loaded specialist.",
+    prompt:
+      "Run AI bulk triage on the unassigned email tasks and recommend workload-balanced assignees and priorities.",
+    icon: Sparkles,
+    accent: "text-amber-400",
+  },
+  {
+    id: "handoff",
+    title: "One-Sentence Smart Handoff",
+    legacy: "Legacy: Edit 5 dropdowns + next person rereads whole thread",
+    impact: "AI: Before/After Diff Card + auto-written Handoff Brief",
+    description:
+      "Hands off Kavitha's Accounting reply testing task (TSK-1003) to Gokul on UI Dev Team with an instant context summary.",
+    prompt:
+      "Inspect TSK-1003 and propose a smart handoff to Gokul on UI Dev Team with waiting_confirmation status and a concise handoff summary.",
+    icon: ArrowRightLeft,
+    accent: "text-sky-400",
+  },
+  {
+    id: "sla",
+    title: "SLA Breach Escalation & Urgent Reply",
+    legacy: "Legacy: Missed 4 PM wire cutoffs buried in inbox",
+    impact: "AI: Instant breach detection + grounded client reply draft",
+    description:
+      "Surfaces critical SLA-breached tasks and drafts an editable client update for the $485k Apex Custody wire cutoff (TSK-1001).",
+    prompt:
+      "Show all Critical and High priority SLA-breached tasks, then draft a professional status update reply for TSK-1001.",
+    icon: ShieldAlert,
+    accent: "text-rose-400",
+  },
+  {
+    id: "subtasks",
+    title: "Multi-Team Change Request Decomposition",
+    legacy: "Legacy: Single flat ticket bounced across 3 departments",
+    impact: "AI: Parallel UI, API & QA sub-tasks in one approval",
+    description:
+      "Breaks down complex client Change Requests into coordinated parallel sub-tasks with team owners while keeping one email thread.",
+    prompt:
+      "Inspect TSK-1023 (Blackrock Ops Desk onboarding) and propose parallel sub-tasks across DevOps, Support Team, and QA Testing Team.",
+    icon: GitBranch,
+    accent: "text-indigo-400",
+  },
+  {
+    id: "docpack",
+    title: "Document Pack & Policy Verification",
+    legacy: "Legacy: Switch to Laserfiche/OneDrive, download, re-upload",
+    impact: "AI: Finds & links internal policy doc directly to the task",
+    description:
+      "Searches authorized OneDrive & Laserfiche policies and proposes linking the matching compliance document to Meridian's bank change (TSK-1005).",
+    prompt:
+      "Find the most relevant internal procurement or compliance policy document and propose linking it to TSK-1005.",
+    icon: FileText,
+    accent: "text-emerald-400",
+  },
+  {
+    id: "stalled",
+    title: "Nudge Stalled 'Waiting Confirmation' Clients",
+    legacy: "Legacy: Tasks sit forgotten for weeks waiting on sign-off",
+    impact: "AI: Spots 5+ day stalls & drafts polite follow-up email",
+    description:
+      "Finds tasks waiting for client confirmation (like Helios W-8BEN-E tax update TSK-1007) and drafts a ready-to-send nudge.",
+    prompt:
+      "Show all tasks in waiting_confirmation status and draft a polite follow-up email for TSK-1007.",
+    icon: Mail,
+    accent: "text-sky-300",
+  },
+] as const;
+
 export function TasksDashboard() {
   const router = useRouter();
   const activeMockUser = useSecurityStore((s) => s.activeMockUser);
   const openTaskInspector = useUiStore((s) => s.openTaskInspector);
   const setPendingTaskPrompt = useUiStore((s) => s.setPendingTaskPrompt);
 
-  // Command bar AI input
+  // Clean 3-tab IA: My Queue | Analytics | AI Workflows
+  const [activeTab, setActiveTab] = useState<TasksSubTab>("queue");
+  const [tourOpen, setTourOpen] = useState(false);
+
+  // AI Workflows prompt input
   const [aiPrompt, setAiPrompt] = useState("");
 
-  // Dashboard filters
+  // Shared filters (Analytics clicks seamlessly apply here & jump to Queue!)
   const [dateWindow, setDateWindow] = useState<number | undefined>(30);
   const [department, setDepartment] = useState<string>("");
   const [team, setTeam] = useState<string>("");
@@ -84,6 +172,23 @@ export function TasksDashboard() {
   const [mineOnly, setMineOnly] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [searchText, setSearchText] = useState("");
+
+  // Show gentle 1-time guided tour for first-time visitors (or if triggered via ?tour=1)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tour") === "1") {
+        setTourOpen(true);
+        return;
+      }
+      const seen = window.localStorage.getItem("vespa-task-tour-seen");
+      if (!seen) {
+        setTourOpen(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const capsQuery = useTaskCapabilities();
   const analyticsQuery = useTaskAnalytics({
@@ -123,15 +228,22 @@ export function TasksDashboard() {
     setSearchText("");
   };
 
+  /** Drill down from any Analytics chart/KPI straight into the filtered Queue tab. */
+  const drillToQueue = (applyFilter: () => void) => {
+    clearQueueFilters();
+    applyFilter();
+    setActiveTab("queue");
+  };
+
   const activeFilters = useMemo(() => {
     const chips: { label: string; clear: () => void }[] = [];
     if (mineOnly) chips.push({ label: "My Open Tasks", clear: () => setMineOnly(false) });
-    if (overdueOnly) chips.push({ label: "Overdue / SLA Breached", clear: () => setOverdueOnly(false) });
-    if (statusFilter) chips.push({ label: `Status: ${statusFilter}`, clear: () => setStatusFilter("") });
+    if (overdueOnly) chips.push({ label: "SLA Breached / Overdue", clear: () => setOverdueOnly(false) });
+    if (statusFilter) chips.push({ label: `Status: ${statusFilter.replace("_", " ")}`, clear: () => setStatusFilter("") });
     if (priorityFilter) chips.push({ label: `Priority: ${priorityFilter}`, clear: () => setPriorityFilter("") });
     if (department) chips.push({ label: `Dept: ${department}`, clear: () => setDepartment("") });
     if (team) chips.push({ label: `Team: ${team}`, clear: () => setTeam("") });
-    if (agingBucket) chips.push({ label: `Overdue Age: ${agingBucket}`, clear: () => setAgingBucket("") });
+    if (agingBucket) chips.push({ label: `Age: ${agingBucket}`, clear: () => setAgingBucket("") });
     if (searchText.trim()) chips.push({ label: `Query: "${searchText.trim()}"`, clear: () => setSearchText("") });
     return chips;
   }, [mineOnly, overdueOnly, statusFilter, priorityFilter, department, team, agingBucket, searchText]);
@@ -140,792 +252,1031 @@ export function TasksDashboard() {
   const kpis = analytics?.kpis;
   const tasks = listQuery.data?.items ?? [];
 
-  const handleAnalyzeActiveSlice = () => {
-    const desc = activeFilters.map((c) => c.label).join(", ");
-    dispatchAiPrompt(
-      desc
-        ? `Analyze the tasks matching (${desc}): summarize SLA risks, bottlenecks, and suggest concrete next actions or handoffs.`
-        : "Give me an executive briefing across all active tasks, highlighting top SLA risks and unassigned workload."
-    );
-  };
-
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-background px-4 py-5 sm:px-6">
-      <div className="mx-auto max-w-[1380px] space-y-5 pb-10">
-        {/* Top Executive Header + Embedded AI Command Bar */}
-        <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
-                  Task Management Command Center
-                </h1>
-                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">
-                  ACL-Scoped · {analytics?.active_user_name || activeMockUser}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Real-time email-to-task analytics, SLA aging radar, and one-click AI handoffs &amp; triage.
-              </p>
-            </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {/* Guided Interactive Walkthrough Modal */}
+      <TaskWalkthroughModal
+        open={tourOpen}
+        onClose={() => setTourOpen(false)}
+        onSelectTab={(tab) => setActiveTab(tab)}
+      />
 
-            {/* Global Scope Filters */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-[11px]">
-                {[
-                  { label: "7D", val: 7 },
-                  { label: "30D", val: 30 },
-                  { label: "90D", val: 90 },
-                  { label: "All", val: undefined },
-                ].map((w) => (
-                  <button
-                    key={w.label}
-                    type="button"
-                    onClick={() => setDateWindow(w.val)}
-                    className={cn(
-                      "rounded-md px-2.5 py-1 font-mono transition-colors cursor-pointer",
-                      dateWindow === w.val
-                        ? "bg-surface-elevated font-semibold text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {w.label}
-                  </button>
-                ))}
-              </div>
-
-              <select
-                aria-label="Filter by department"
-                value={department}
-                onChange={(e) => setDepartment(e.target.value)}
-                className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
-              >
-                <option value="">All Departments</option>
-                {(capsQuery.data?.departments ?? ["Accounting", "Payment Teams", "IssuesPC", "Issues_CR"]).map(
-                  (d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  )
-                )}
-              </select>
-
-              <select
-                aria-label="Filter by team"
-                value={team}
-                onChange={(e) => setTeam(e.target.value)}
-                className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
-              >
-                <option value="">All Teams</option>
-                {(capsQuery.data?.teams ?? []).map((tm) => (
-                  <option key={tm} value={tm}>
-                    {tm}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() => {
-                  void analyticsQuery.refetch();
-                  void listQuery.refetch();
-                }}
-                aria-label="Refresh task analytics"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground cursor-pointer"
-              >
-                <RefreshCw
-                  className={cn("h-3.5 w-3.5", (analyticsQuery.isFetching || listQuery.isFetching) && "animate-spin")}
-                />
-              </button>
-            </div>
+      {/* Minimal, Breathable Sticky Sub-Header with 3 Focused Sub-Tabs */}
+      <div className="shrink-0 border-b border-border bg-surface/60 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3">
+          {/* Left: Clean Identity */}
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-sm font-semibold tracking-tight text-foreground sm:text-base">
+              Task Management
+            </h1>
+            <span className="hidden rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
+              {analytics?.active_user_name || activeMockUser} · {kpis?.total_tasks ?? "—"} tasks
+            </span>
           </div>
 
-          {/* Embedded AI Quick-Ask Prompt Bar */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              dispatchAiPrompt(aiPrompt);
-            }}
-            className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center"
+          {/* Center: 3 Calm Sub-Tabs */}
+          <div
+            role="tablist"
+            aria-label="Task Management sections"
+            className="inline-flex items-center rounded-xl border border-border bg-background p-0.5 text-xs"
           >
-            <div className="relative flex-1">
-              <Sparkles className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-sky-400" />
-              <input
-                type="text"
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Ask AI Task OS: 'Triage unassigned IssuesPC tasks', 'Hand off TSK-1003 to Gokul', or 'Draft urgent reply for TSK-1001'..."
-                className="h-9 w-full rounded-xl border border-border-strong bg-background pr-24 pl-9 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!aiPrompt.trim()}
-                className="absolute top-1 right-1 inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-accent-foreground transition-opacity hover:opacity-90 disabled:opacity-40 cursor-pointer"
-              >
-                Ask AI
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  dispatchAiPrompt(
-                    "Run AI bulk triage on the unassigned email tasks and recommend workload-balanced assignees."
-                  )
-                }
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-hover cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                AI Bulk Triage
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  dispatchAiPrompt(
-                    "Find all Critical or High-priority SLA-breached tasks and propose an escalation update."
-                  )
-                }
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-rose-400 transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 cursor-pointer"
-              >
-                <ShieldAlert className="h-3.5 w-3.5" />
-                SLA Escalations
-              </button>
-            </div>
-          </form>
-        </div>
-
-        {analyticsQuery.isError ? (
-          <ErrorBanner
-            title="Could not load Task Management analytics"
-            message={
-              analyticsQuery.error instanceof Error
-                ? analyticsQuery.error.message
-                : "Make sure Task Management is enabled and seeded."
-            }
-            onRetry={() => void analyticsQuery.refetch()}
-          />
-        ) : null}
-
-        {/* 6-Card Clickable Executive KPI Strip */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-          {[
-            {
-              label: "My Open Tasks",
-              value: kpis?.my_open_tasks ?? 0,
-              sub: `Assigned to ${activeMockUser}`,
-              icon: User,
-              color: "text-sky-400",
-              active: mineOnly,
-              onClick: () => {
-                clearQueueFilters();
-                setMineOnly(true);
+            {[
+              {
+                id: "queue" as const,
+                label: "My Queue",
+                icon: Inbox,
+                badge: kpis ? kpis.total_tasks - kpis.completed_tasks : undefined,
               },
-            },
-            {
-              label: "All Open Tasks",
-              value: kpis?.all_open_tasks ?? 0,
-              sub: "Open & In Progress",
-              icon: Users,
-              color: "text-indigo-400",
-              active: statusFilter === "all_open",
-              onClick: () => {
-                clearQueueFilters();
-                setStatusFilter("all_open");
+              {
+                id: "analytics" as const,
+                label: "Analytics",
+                icon: BarChart3,
               },
-            },
-            {
-              label: "Unassigned Queue",
-              value: kpis?.unassigned_tasks ?? 0,
-              sub: "Ready for AI Triage",
-              icon: Inbox,
-              color: "text-amber-400",
-              active: statusFilter === "unassigned",
-              onClick: () => {
-                clearQueueFilters();
-                setStatusFilter("unassigned");
+              {
+                id: "workflows" as const,
+                label: "AI Workflows",
+                icon: Wand2,
               },
-            },
-            {
-              label: "Waiting Confirmation",
-              value: kpis?.waiting_confirmation_tasks ?? 0,
-              sub: "Client / UAT Sign-off",
-              icon: Clock,
-              color: "text-amber-300",
-              active: statusFilter === "waiting_confirmation",
-              onClick: () => {
-                clearQueueFilters();
-                setStatusFilter("waiting_confirmation");
-              },
-            },
-            {
-              label: "SLA Breached",
-              value: kpis?.sla_breached_tasks ?? 0,
-              sub: `${kpis?.overdue_tasks ?? 0} past due date`,
-              icon: AlertTriangle,
-              color: "text-rose-400",
-              active: overdueOnly,
-              onClick: () => {
-                clearQueueFilters();
-                setOverdueOnly(true);
-              },
-            },
-            {
-              label: "Completed",
-              value: kpis?.completed_tasks ?? 0,
-              sub: `of ${kpis?.total_tasks ?? 0} total`,
-              icon: CheckCircle2,
-              color: "text-emerald-400",
-              active: statusFilter === "completed",
-              onClick: () => {
-                clearQueueFilters();
-                setStatusFilter("completed");
-              },
-            },
-          ].map((card) => {
-            const Icon = card.icon;
-            return (
-              <button
-                key={card.label}
-                type="button"
-                onClick={card.onClick}
-                className={cn(
-                  "flex flex-col justify-between rounded-xl border p-4 text-left transition-all cursor-pointer",
-                  card.active
-                    ? "border-foreground bg-surface-elevated"
-                    : "border-border bg-surface hover:border-border-strong hover:bg-surface-hover/50"
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-muted-foreground">{card.label}</span>
-                  <Icon className={cn("h-4 w-4 shrink-0", card.color)} />
-                </div>
-                <div className="mt-2">
-                  {analyticsQuery.isLoading ? (
-                    <Skeleton className="h-7 w-12" />
-                  ) : (
-                    <p className={cn("font-mono text-2xl font-semibold tabular-nums", card.color)}>
-                      {card.value}
-                    </p>
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={active}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors cursor-pointer",
+                    active
+                      ? "bg-surface-elevated text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
                   )}
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{card.sub}</p>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                  {typeof tab.badge === "number" ? (
+                    <span className="rounded bg-muted px-1.5 py-0.2 font-mono text-[10px] text-secondary-foreground">
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
 
-        {/* AI Executive Insights Strip */}
-        {analytics?.ai_insights?.length ? (
-          <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2.5 text-xs">
-              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div className="space-y-0.5 text-secondary-foreground">
-                {analytics.ai_insights.map((ins, i) => (
-                  <p key={i}>{ins}</p>
-                ))}
-              </div>
-            </div>
+          {/* Right: Guided Tour + Refresh */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={handleAnalyzeActiveSlice}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover cursor-pointer"
+              onClick={() => setTourOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-strong bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover cursor-pointer"
             >
-              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
-              Executive AI Briefing
+              <Compass className="h-3.5 w-3.5 text-sky-400" />
+              <span>Guided Tour</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void analyticsQuery.refetch();
+                void listQuery.refetch();
+              }}
+              aria-label="Refresh tasks"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground cursor-pointer"
+            >
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5",
+                  (analyticsQuery.isFetching || listQuery.isFetching) && "animate-spin"
+                )}
+              />
             </button>
           </div>
-        ) : null}
+        </div>
+      </div>
 
-        {/* 6-Chart Interactive Recharts Bento Grid */}
-        {analyticsQuery.isLoading ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <Skeleton key={i} className="h-[260px] w-full rounded-xl" />
-            ))}
-          </div>
-        ) : analytics ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {/* Chart 1: Tasks by Status (Donut) */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Tasks Status</h2>
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  {analytics.kpis.total_tasks} total · click to filter
-                </span>
-              </div>
-              <div className="flex h-[200px] items-center gap-3">
-                <div className="h-[180px] w-[170px] shrink-0">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={analytics.by_status}
-                        dataKey="value"
-                        nameKey="name"
-                        innerRadius={48}
-                        outerRadius={74}
-                        paddingAngle={2}
-                        onClick={(entry) => {
-                          if (entry?.key) setStatusFilter(String(entry.key));
-                        }}
-                      >
-                        {analytics.by_status.map((item) => {
-                          const k = (item.key as TaskStatus) || "open";
-                          return (
-                            <Cell
-                              key={item.name}
-                              fill={STATUS_META[k]?.chartColor ?? "#38bdf8"}
-                              className="cursor-pointer outline-none"
-                            />
-                          );
-                        })}
-                      </Pie>
-                      <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
-                  {analytics.by_status.map((item) => {
-                    const k = (item.key as TaskStatus) || "open";
-                    return (
-                      <button
-                        key={item.name}
-                        type="button"
-                        onClick={() => setStatusFilter(k)}
-                        className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-surface-hover cursor-pointer"
-                      >
-                        <span className="flex items-center gap-1.5 truncate text-secondary-foreground">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: STATUS_META[k]?.chartColor ?? "#38bdf8" }}
-                          />
-                          <span className="truncate">{item.name}</span>
-                        </span>
-                        <span className="font-mono tabular-nums text-foreground">
-                          {item.value}{" "}
-                          <span className="text-muted-foreground">({item.percentage}%)</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+      {/* Main Scrollable Viewport for Active Sub-Tab */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="mx-auto max-w-[1320px] space-y-5 pb-10">
+          {analyticsQuery.isError ? (
+            <ErrorBanner
+              title="Could not load Task Management data"
+              message={
+                analyticsQuery.error instanceof Error
+                  ? analyticsQuery.error.message
+                  : "Make sure Task Management is enabled and seeded."
+              }
+              onRetry={() => void analyticsQuery.refetch()}
+            />
+          ) : null}
 
-            {/* Chart 2: Active Workload by Teams */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Tasks by Teams</h2>
-                <span className="font-mono text-[10px] text-muted-foreground">active load</span>
-              </div>
-              <div className="h-[200px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={analytics.by_team}
-                    layout="vertical"
-                    margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                    <XAxis type="number" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} />
-                    <YAxis
-                      type="category"
-                      dataKey="name"
-                      width={108}
-                      tick={{ fontSize: 10.5, fill: "var(--muted-foreground)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Bar
-                      dataKey="value"
-                      name="Active Tasks"
-                      radius={[0, 4, 4, 0]}
-                      barSize={14}
-                      onClick={(entry) => {
-                        if (entry?.name) setTeam(String(entry.name));
-                      }}
+          {/* ================================================================= */}
+          {/* SUB-TAB 1: MY QUEUE (Calm, Action-First Operational Inbox)        */}
+          {/* ================================================================= */}
+          {activeTab === "queue" ? (
+            <div className="animate-enter space-y-5">
+              {/* 4 Focused Action Cards (Zero Overload) */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  {
+                    label: "My Open Tasks",
+                    value: kpis?.my_open_tasks ?? 0,
+                    hint: `Assigned to ${activeMockUser}`,
+                    icon: User,
+                    color: "text-sky-400",
+                    active: mineOnly,
+                    onClick: () => {
+                      clearQueueFilters();
+                      setMineOnly(true);
+                    },
+                  },
+                  {
+                    label: "Unassigned Queue",
+                    value: kpis?.unassigned_tasks ?? 0,
+                    hint: "Needs routing",
+                    icon: Inbox,
+                    color: "text-amber-400",
+                    active: statusFilter === "unassigned",
+                    cta: {
+                      label: "AI Triage",
+                      onClick: () =>
+                        dispatchAiPrompt(
+                          "Run AI bulk triage on the unassigned email tasks and recommend workload-balanced assignees."
+                        ),
+                    },
+                    onClick: () => {
+                      clearQueueFilters();
+                      setStatusFilter("unassigned");
+                    },
+                  },
+                  {
+                    label: "SLA Breached",
+                    value: kpis?.sla_breached_tasks ?? 0,
+                    hint: "Past due window",
+                    icon: AlertTriangle,
+                    color: "text-rose-400",
+                    active: overdueOnly,
+                    onClick: () => {
+                      clearQueueFilters();
+                      setOverdueOnly(true);
+                    },
+                  },
+                  {
+                    label: "Waiting Sign-Off",
+                    value: kpis?.waiting_confirmation_tasks ?? 0,
+                    hint: "Client / UAT confirmation",
+                    icon: Clock,
+                    color: "text-indigo-400",
+                    active: statusFilter === "waiting_confirmation",
+                    onClick: () => {
+                      clearQueueFilters();
+                      setStatusFilter("waiting_confirmation");
+                    },
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <div
+                      key={card.label}
+                      onClick={card.onClick}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => e.key === "Enter" && card.onClick()}
+                      className={cn(
+                        "flex flex-col justify-between rounded-xl border p-4 transition-all cursor-pointer",
+                        card.active
+                          ? "border-foreground bg-surface-elevated"
+                          : "border-border bg-surface hover:border-border-strong hover:bg-surface-hover/40"
+                      )}
                     >
-                      {analytics.by_team.map((item, idx) => (
-                        <Cell
-                          key={item.name}
-                          fill={TEAM_COLORS[idx % TEAM_COLORS.length]}
-                          className="cursor-pointer"
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {card.label}
+                        </span>
+                        <Icon className={cn("h-4 w-4", card.color)} />
+                      </div>
+                      <div className="mt-2.5 flex items-end justify-between gap-2">
+                        <div>
+                          {analyticsQuery.isLoading ? (
+                            <Skeleton className="h-7 w-10" />
+                          ) : (
+                            <p className={cn("font-mono text-2xl font-semibold tabular-nums", card.color)}>
+                              {card.value}
+                            </p>
+                          )}
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">{card.hint}</p>
+                        </div>
+                        {card.cta ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              card.cta.onClick();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3 text-amber-400" />
+                            {card.cta.label}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
 
-            {/* Chart 3: Overdue Tasks by Age */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Overdue Tasks by Age</h2>
-                <span className="font-mono text-[10px] text-rose-400">
-                  {analytics.kpis.overdue_tasks} overdue
-                </span>
-              </div>
-              <div className="h-[200px] w-full">
-                {analytics.overdue_by_age.length === 0 ? (
-                  <div className="flex h-full items-center justify-center text-xs text-emerald-400">
-                    Zero overdue tasks in this scope.
-                  </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={analytics.overdue_by_age}
-                      margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                      <XAxis
-                        dataKey="name"
-                        tick={{ fontSize: 10.5, fill: "var(--muted-foreground)" }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis
-                        allowDecimals={false}
-                        tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <Tooltip contentStyle={TOOLTIP_STYLE} />
-                      <Bar
-                        dataKey="value"
-                        name="Overdue Tasks"
-                        radius={[4, 4, 0, 0]}
-                        barSize={34}
-                        onClick={(entry) => {
-                          if (entry?.name) {
-                            setOverdueOnly(true);
-                            setAgingBucket(String(entry.name));
-                          }
-                        }}
-                      >
-                        {analytics.overdue_by_age.map((item, idx) => (
-                          <Cell
-                            key={item.name}
-                            fill={AGE_COLORS[idx % AGE_COLORS.length]}
-                            className="cursor-pointer"
-                          />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-            </div>
-
-            {/* Chart 4: Open vs Closed Velocity (14d) */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Open vs Completed Velocity</h2>
-                <span className="font-mono text-[10px] text-muted-foreground">last 14 days</span>
-              </div>
-              <div className="h-[200px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={analytics.open_vs_closed}
-                    margin={{ top: 8, right: 10, left: -20, bottom: 4 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis
-                      dataKey="date"
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Legend wrapperStyle={{ fontSize: "10px" }} />
-                    <Area
-                      type="monotone"
-                      dataKey="open"
-                      name="Opened"
-                      stroke="#38bdf8"
-                      fill="#38bdf8"
-                      fillOpacity={0.14}
-                      strokeWidth={2}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="completed"
-                      name="Completed"
-                      stroke="#10b981"
-                      fill="#10b981"
-                      fillOpacity={0.16}
-                      strokeWidth={2}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Chart 5: Tasks by Department (Stacked Bar) */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Tasks by Department</h2>
-                <span className="font-mono text-[10px] text-muted-foreground">stacked by status</span>
-              </div>
-              <div className="h-[200px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={analytics.by_department}
-                    margin={{ top: 8, right: 10, left: -16, bottom: 4 }}
-                    onClick={(state) => {
-                      if (state?.activeLabel) setDepartment(String(state.activeLabel));
-                    }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis
-                      dataKey="department"
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      allowDecimals={false}
-                      tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Legend wrapperStyle={{ fontSize: "10px" }} />
-                    <Bar dataKey="completed" name="Completed" stackId="a" fill="#10b981" />
-                    <Bar dataKey="waiting_confirmation" name="Waiting" stackId="a" fill="#f59e0b" />
-                    <Bar dataKey="in_progress" name="In Progress" stackId="a" fill="#818cf8" />
-                    <Bar dataKey="open" name="Open" stackId="a" fill="#38bdf8" />
-                    <Bar dataKey="unassigned" name="Unassigned" stackId="a" fill="#71717a" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Chart 6: Tasks by Priority */}
-            <div className="rounded-xl border border-border bg-surface p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-foreground">Tasks by Priority</h2>
-                <span className="font-mono text-[10px] text-muted-foreground">SLA exposure</span>
-              </div>
-              <div className="flex h-[200px] items-center gap-3">
-                <div className="h-[180px] w-[170px] shrink-0">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={analytics.by_priority}
-                        dataKey="value"
-                        nameKey="name"
-                        innerRadius={44}
-                        outerRadius={74}
-                        paddingAngle={2}
-                        onClick={(entry) => {
-                          if (entry?.key) setPriorityFilter(String(entry.key));
-                        }}
-                      >
-                        {analytics.by_priority.map((item) => {
-                          const p = (item.key as TaskPriority) || "medium";
-                          return (
-                            <Cell
-                              key={item.name}
-                              fill={PRIORITY_META[p]?.chartColor ?? "#38bdf8"}
-                              className="cursor-pointer outline-none"
-                            />
-                          );
-                        })}
-                      </Pie>
-                      <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    </PieChart>
-                  </ResponsiveContainer>
+              {/* Clean Single-Line Filter & Search Bar */}
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border bg-surface p-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="Search tasks by meaning, client, or key (e.g. 'wire cutoff', 'invoice', 'TSK-1006')..."
+                    className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
+                  />
                 </div>
-                <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
-                  {analytics.by_priority.map((item) => {
-                    const p = (item.key as TaskPriority) || "medium";
-                    return (
-                      <button
-                        key={item.name}
-                        type="button"
-                        onClick={() => setPriorityFilter(p)}
-                        className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-surface-hover cursor-pointer"
-                      >
-                        <span className="flex items-center gap-1.5 text-secondary-foreground">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: PRIORITY_META[p]?.chartColor ?? "#38bdf8" }}
-                          />
-                          {item.name}
-                        </span>
-                        <span className="font-mono tabular-nums text-foreground">
-                          {item.value}{" "}
-                          <span className="text-muted-foreground">({item.percentage}%)</span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Filter by department"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
+                  >
+                    <option value="">All Departments</option>
+                    {(capsQuery.data?.departments ?? ["Accounting", "Payment Teams", "IssuesPC", "Issues_CR"]).map(
+                      (d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  <select
+                    aria-label="Filter by team"
+                    value={team}
+                    onChange={(e) => setTeam(e.target.value)}
+                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
+                  >
+                    <option value="">All Teams</option>
+                    {(capsQuery.data?.teams ?? []).map((tm) => (
+                      <option key={tm} value={tm}>
+                        {tm}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Filter by status"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="unassigned">Unassigned</option>
+                    <option value="open">Open</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="waiting_confirmation">Waiting Confirmation</option>
+                    <option value="completed">Completed</option>
+                  </select>
                 </div>
               </div>
-            </div>
-          </div>
-        ) : null}
 
-        {/* Interactive Operational Task Queue */}
-        <div className="overflow-hidden rounded-2xl border border-border bg-surface">
-          <div className="flex flex-col gap-3 border-b border-border bg-surface-elevated/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <Layers className="h-4 w-4 text-muted-foreground" />
-              <h2 className="text-sm font-semibold text-foreground">Live Task Queue</h2>
-              <span className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-                {listQuery.data?.total ?? 0} tasks
-              </span>
+              {/* Active Filter Chips */}
               {activeFilters.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleAnalyzeActiveSlice}
-                  className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-400 hover:bg-sky-500/20 cursor-pointer"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  Analyze Filtered Slice
-                </button>
-              ) : null}
-            </div>
-
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Semantic / keyword filter (e.g. wire, 502, invoice)..."
-                className="h-8 w-full rounded-lg border border-border bg-background pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-border-strong focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Active Drill-Down Filter Chips */}
-          {activeFilters.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-background/40 px-4 py-2 text-[11px]">
-              <span className="font-mono text-[10px] uppercase text-muted-foreground">Active filters:</span>
-              {activeFilters.map((chip) => (
-                <span
-                  key={chip.label}
-                  className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2 py-0.5 text-foreground"
-                >
-                  {chip.label}
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="font-mono text-[10px] uppercase text-muted-foreground">
+                    Showing ({listQuery.data?.total ?? 0}):
+                  </span>
+                  {activeFilters.map((chip) => (
+                    <span
+                      key={chip.label}
+                      className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2 py-0.5 text-foreground"
+                    >
+                      {chip.label}
+                      <button
+                        type="button"
+                        onClick={chip.clear}
+                        aria-label={`Remove ${chip.label}`}
+                        className="text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
                   <button
                     type="button"
-                    onClick={chip.clear}
-                    aria-label={`Remove ${chip.label}`}
-                    className="text-muted-foreground hover:text-foreground cursor-pointer"
+                    onClick={clearQueueFilters}
+                    className="ml-1 font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    <X className="h-3 w-3" />
+                    Clear all
                   </button>
-                </span>
-              ))}
-              <button
-                type="button"
-                onClick={clearQueueFilters}
-                className="ml-auto font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                Clear all
-              </button>
+                </div>
+              ) : null}
+
+              {/* Breathable Operational Task List */}
+              <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+                {listQuery.isLoading ? (
+                  <div className="space-y-2 p-4">
+                    {Array.from({ length: 6 }).map((_, i) => (
+                      <Skeleton key={i} className="h-14 w-full" />
+                    ))}
+                  </div>
+                ) : tasks.length === 0 ? (
+                  <div className="px-6 py-12 text-center text-xs text-muted-foreground">
+                    No tasks match these filters under your active Security Groups.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/70">
+                    {tasks.map((task) => (
+                      <div
+                        key={task.id}
+                        onClick={() => openTaskInspector(task.task_key)}
+                        className="group flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-hover/40 lg:flex-row lg:items-center lg:justify-between cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-foreground">
+                              {task.task_key}
+                            </span>
+                            <TaskStatusBadge status={task.status} />
+                            <TaskPriorityBadge priority={task.priority} />
+                            <TaskSlaBadge
+                              slaStatus={task.sla_status}
+                              overdueDays={task.overdue_days}
+                            />
+                            <DepartmentPill department={task.department} />
+                          </div>
+                          <p className="truncate text-[13.5px] font-medium text-foreground group-hover:underline">
+                            {task.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <Building2 className="h-3 w-3" />
+                              {task.client_org}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <User className="h-3 w-3" />
+                              {task.assignee_name || "Unassigned"} · {task.team}
+                            </span>
+                            {task.subtask_count > 0 ? (
+                              <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+                                <GitBranch className="h-3 w-3" />
+                                {task.subtask_completed_count}/{task.subtask_count} subtasks
+                              </span>
+                            ) : null}
+                            {task.attachment_count > 0 ? (
+                              <span className="inline-flex items-center gap-0.5 font-mono text-[10px]">
+                                <Paperclip className="h-3 w-3" />
+                                {task.attachment_count}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex shrink-0 items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openTaskInspector(task.task_key)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface-hover cursor-pointer"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Inspect
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              dispatchAiPrompt(
+                                `Inspect ${task.task_key} (${task.title}) and propose the best next handoff or grounded reply.`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-secondary-foreground hover:border-border-strong hover:text-foreground cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3 text-sky-400" />
+                            Ask AI
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ) : null}
 
-          {listQuery.isLoading ? (
-            <div className="space-y-2 p-4">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} className="h-14 w-full" />
-              ))}
-            </div>
-          ) : tasks.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs text-muted-foreground">
-              No tasks match the current filters under your active Security Groups.
-            </div>
-          ) : (
-            <div className="divide-y divide-border/70">
-              {tasks.map((task) => (
-                <div
-                  key={task.id}
-                  onClick={() => openTaskInspector(task.task_key)}
-                  className="group flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-surface-hover/50 lg:flex-row lg:items-center lg:justify-between cursor-pointer"
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-xs font-semibold text-foreground">
-                        {task.task_key}
-                      </span>
-                      <TaskStatusBadge status={task.status} />
-                      <TaskPriorityBadge priority={task.priority} />
-                      <TaskSlaBadge slaStatus={task.sla_status} overdueDays={task.overdue_days} />
-                      <DepartmentPill department={task.department} />
+          {/* ================================================================= */}
+          {/* SUB-TAB 2: ANALYTICS (Pure Executive Dashboard — Click to Act)    */}
+          {/* ================================================================= */}
+          {activeTab === "analytics" ? (
+            <div className="animate-enter space-y-5">
+              {/* Calm Analytics Scope Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground">
+                  Click any KPI card, chart bar, or donut slice to jump directly into those tasks in{" "}
+                  <span className="font-medium text-foreground">My Queue</span>.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-[11px]">
+                    {[
+                      { label: "7D", val: 7 },
+                      { label: "30D", val: 30 },
+                      { label: "90D", val: 90 },
+                      { label: "All", val: undefined },
+                    ].map((w) => (
+                      <button
+                        key={w.label}
+                        type="button"
+                        onClick={() => setDateWindow(w.val)}
+                        className={cn(
+                          "rounded-md px-2.5 py-1 font-mono transition-colors cursor-pointer",
+                          dateWindow === w.val
+                            ? "bg-surface-elevated font-semibold text-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {w.label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    aria-label="Analytics department filter"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground"
+                  >
+                    <option value="">All Departments</option>
+                    {(capsQuery.data?.departments ?? ["Accounting", "Payment Teams", "IssuesPC", "Issues_CR"]).map(
+                      (d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      )
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              {/* 6-Card Executive KPI Strip */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                {[
+                  {
+                    label: "My Open",
+                    value: kpis?.my_open_tasks ?? 0,
+                    icon: User,
+                    color: "text-sky-400",
+                    action: () => drillToQueue(() => setMineOnly(true)),
+                  },
+                  {
+                    label: "All Open",
+                    value: kpis?.all_open_tasks ?? 0,
+                    icon: Users,
+                    color: "text-indigo-400",
+                    action: () => drillToQueue(() => setStatusFilter("all_open")),
+                  },
+                  {
+                    label: "Unassigned",
+                    value: kpis?.unassigned_tasks ?? 0,
+                    icon: Inbox,
+                    color: "text-amber-400",
+                    action: () => drillToQueue(() => setStatusFilter("unassigned")),
+                  },
+                  {
+                    label: "Waiting Sign-Off",
+                    value: kpis?.waiting_confirmation_tasks ?? 0,
+                    icon: Clock,
+                    color: "text-amber-300",
+                    action: () => drillToQueue(() => setStatusFilter("waiting_confirmation")),
+                  },
+                  {
+                    label: "SLA Breached",
+                    value: kpis?.sla_breached_tasks ?? 0,
+                    icon: AlertTriangle,
+                    color: "text-rose-400",
+                    action: () => drillToQueue(() => setOverdueOnly(true)),
+                  },
+                  {
+                    label: "Completed",
+                    value: kpis?.completed_tasks ?? 0,
+                    icon: CheckCircle2,
+                    color: "text-emerald-400",
+                    action: () => drillToQueue(() => setStatusFilter("completed")),
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.label}
+                      type="button"
+                      onClick={card.action}
+                      className="flex flex-col justify-between rounded-xl border border-border bg-surface p-3.5 text-left transition-colors hover:border-border-strong hover:bg-surface-hover/40 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">{card.label}</span>
+                        <Icon className={cn("h-3.5 w-3.5", card.color)} />
+                      </div>
+                      <p className={cn("mt-2 font-mono text-2xl font-semibold tabular-nums", card.color)}>
+                        {analyticsQuery.isLoading ? "—" : card.value}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Concise AI Operational Insights */}
+              {analytics?.ai_insights?.length ? (
+                <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-2.5 text-xs">
+                    <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <div className="space-y-0.5 text-secondary-foreground">
+                      {analytics.ai_insights.map((ins, i) => (
+                        <p key={i}>{ins}</p>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      dispatchAiPrompt(
+                        "Give me an executive daily briefing across all active tasks, highlighting top SLA breaches and unassigned bottlenecks."
+                      )
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border-strong bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                    AI Briefing
+                  </button>
+                </div>
+              ) : null}
+
+              {/* 6-Chart Bento Grid */}
+              {analyticsQuery.isLoading ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <Skeleton key={i} className="h-[250px] w-full rounded-xl" />
+                  ))}
+                </div>
+              ) : analytics ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {/* Chart 1: Tasks by Status */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Tasks Status</h2>
                       <span className="font-mono text-[10px] text-muted-foreground">
-                        {task.team}
+                        {analytics.kpis.total_tasks} total
                       </span>
                     </div>
-                    <p className="truncate text-[13px] font-medium text-foreground group-hover:underline">
-                      {task.title}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <Building2 className="h-3 w-3" />
-                        {task.client_org}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <User className="h-3 w-3" />
-                        {task.assignee_name || "Unassigned"}
-                      </span>
-                      {task.subtask_count > 0 ? (
-                        <span className="inline-flex items-center gap-1 font-mono text-[10px]">
-                          <GitBranch className="h-3 w-3" />
-                          {task.subtask_completed_count}/{task.subtask_count} subtasks
-                        </span>
-                      ) : null}
-                      {task.attachment_count > 0 ? (
-                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px]">
-                          <Paperclip className="h-3 w-3" />
-                          {task.attachment_count}
-                        </span>
-                      ) : null}
-                      <span className="font-mono text-[10px]">
-                        {task.dwell_hours}h in stage
-                      </span>
+                    <div className="flex h-[200px] items-center gap-3">
+                      <div className="h-[180px] w-[165px] shrink-0">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={analytics.by_status}
+                              dataKey="value"
+                              nameKey="name"
+                              innerRadius={48}
+                              outerRadius={72}
+                              paddingAngle={2}
+                              onClick={(entry) => {
+                                if (entry?.key) drillToQueue(() => setStatusFilter(String(entry.key)));
+                              }}
+                            >
+                              {analytics.by_status.map((item) => {
+                                const k = (item.key as TaskStatus) || "open";
+                                return (
+                                  <Cell
+                                    key={item.name}
+                                    fill={STATUS_META[k]?.chartColor ?? "#38bdf8"}
+                                    className="cursor-pointer outline-none"
+                                  />
+                                );
+                              })}
+                            </Pie>
+                            <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
+                        {analytics.by_status.map((item) => {
+                          const k = (item.key as TaskStatus) || "open";
+                          return (
+                            <button
+                              key={item.name}
+                              type="button"
+                              onClick={() => drillToQueue(() => setStatusFilter(k))}
+                              className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-surface-hover cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 truncate text-secondary-foreground">
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: STATUS_META[k]?.chartColor ?? "#38bdf8" }}
+                                />
+                                <span className="truncate">{item.name}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-foreground">
+                                {item.value}{" "}
+                                <span className="text-muted-foreground">({item.percentage}%)</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
-                  <div
-                    className="flex shrink-0 items-center gap-1.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => openTaskInspector(task.task_key)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface-hover cursor-pointer"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Inspect
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        dispatchAiPrompt(
-                          `Inspect ${task.task_key} (${task.title}) and propose the best next handoff or grounded reply.`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-xs text-secondary-foreground hover:border-border-strong hover:text-foreground cursor-pointer"
-                    >
-                      <Sparkles className="h-3 w-3 text-sky-400" />
-                      Ask AI
-                    </button>
+                  {/* Chart 2: Tasks by Teams */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Active Workload by Team</h2>
+                      <span className="font-mono text-[10px] text-muted-foreground">click bar to view</span>
+                    </div>
+                    <div className="h-[200px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={analytics.by_team}
+                          layout="vertical"
+                          margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
+                          <XAxis type="number" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} />
+                          <YAxis
+                            type="category"
+                            dataKey="name"
+                            width={108}
+                            tick={{ fontSize: 10.5, fill: "var(--muted-foreground)" }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Bar
+                            dataKey="value"
+                            name="Active Tasks"
+                            radius={[0, 4, 4, 0]}
+                            barSize={14}
+                            onClick={(entry) => {
+                              if (entry?.name) drillToQueue(() => setTeam(String(entry.name)));
+                            }}
+                          >
+                            {analytics.by_team.map((item, idx) => (
+                              <Cell
+                                key={item.name}
+                                fill={TEAM_COLORS[idx % TEAM_COLORS.length]}
+                                className="cursor-pointer"
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Chart 3: Overdue Tasks by Age */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Overdue Tasks by Age</h2>
+                      <span className="font-mono text-[10px] text-rose-400">
+                        {analytics.kpis.overdue_tasks} overdue
+                      </span>
+                    </div>
+                    <div className="h-[200px] w-full">
+                      {analytics.overdue_by_age.length === 0 ? (
+                        <div className="flex h-full items-center justify-center text-xs text-emerald-400">
+                          Zero overdue tasks in this scope.
+                        </div>
+                      ) : (
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={analytics.overdue_by_age}
+                            margin={{ top: 8, right: 12, left: -16, bottom: 4 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                            <XAxis
+                              dataKey="name"
+                              tick={{ fontSize: 10.5, fill: "var(--muted-foreground)" }}
+                              axisLine={false}
+                              tickLine={false}
+                            />
+                            <YAxis
+                              allowDecimals={false}
+                              tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                              axisLine={false}
+                              tickLine={false}
+                            />
+                            <Tooltip contentStyle={TOOLTIP_STYLE} />
+                            <Bar
+                              dataKey="value"
+                              name="Overdue"
+                              radius={[4, 4, 0, 0]}
+                              barSize={34}
+                              onClick={(entry) => {
+                                if (entry?.name) {
+                                  drillToQueue(() => {
+                                    setOverdueOnly(true);
+                                    setAgingBucket(String(entry.name));
+                                  });
+                                }
+                              }}
+                            >
+                              {analytics.overdue_by_age.map((item, idx) => (
+                                <Cell
+                                  key={item.name}
+                                  fill={AGE_COLORS[idx % AGE_COLORS.length]}
+                                  className="cursor-pointer"
+                                />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Chart 4: Open vs Completed Velocity */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Open vs Completed Velocity</h2>
+                      <span className="font-mono text-[10px] text-muted-foreground">14-day trend</span>
+                    </div>
+                    <div className="h-[200px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={analytics.open_vs_closed}
+                          margin={{ top: 8, right: 10, left: -20, bottom: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                          <XAxis
+                            dataKey="date"
+                            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Legend wrapperStyle={{ fontSize: "10px" }} />
+                          <Area
+                            type="monotone"
+                            dataKey="open"
+                            name="Opened"
+                            stroke="#38bdf8"
+                            fill="#38bdf8"
+                            fillOpacity={0.14}
+                            strokeWidth={2}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="completed"
+                            name="Completed"
+                            stroke="#10b981"
+                            fill="#10b981"
+                            fillOpacity={0.16}
+                            strokeWidth={2}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Chart 5: Tasks by Department */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Tasks by Department</h2>
+                      <span className="font-mono text-[10px] text-muted-foreground">stacked status</span>
+                    </div>
+                    <div className="h-[200px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          data={analytics.by_department}
+                          margin={{ top: 8, right: 10, left: -16, bottom: 4 }}
+                          onClick={(state) => {
+                            if (state?.activeLabel) {
+                              drillToQueue(() => setDepartment(String(state.activeLabel)));
+                            }
+                          }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                          <XAxis
+                            dataKey="department"
+                            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <YAxis
+                            allowDecimals={false}
+                            tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                            axisLine={false}
+                            tickLine={false}
+                          />
+                          <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          <Legend wrapperStyle={{ fontSize: "10px" }} />
+                          <Bar dataKey="completed" name="Completed" stackId="a" fill="#10b981" />
+                          <Bar dataKey="waiting_confirmation" name="Waiting" stackId="a" fill="#f59e0b" />
+                          <Bar dataKey="in_progress" name="In Progress" stackId="a" fill="#818cf8" />
+                          <Bar dataKey="open" name="Open" stackId="a" fill="#38bdf8" />
+                          <Bar dataKey="unassigned" name="Unassigned" stackId="a" fill="#71717a" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* Chart 6: Tasks by Priority */}
+                  <div className="rounded-xl border border-border bg-surface p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-foreground">Tasks by Priority</h2>
+                      <span className="font-mono text-[10px] text-muted-foreground">SLA tiers</span>
+                    </div>
+                    <div className="flex h-[200px] items-center gap-3">
+                      <div className="h-[180px] w-[165px] shrink-0">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={analytics.by_priority}
+                              dataKey="value"
+                              nameKey="name"
+                              innerRadius={44}
+                              outerRadius={72}
+                              paddingAngle={2}
+                              onClick={(entry) => {
+                                if (entry?.key) drillToQueue(() => setPriorityFilter(String(entry.key)));
+                              }}
+                            >
+                              {analytics.by_priority.map((item) => {
+                                const p = (item.key as TaskPriority) || "medium";
+                                return (
+                                  <Cell
+                                    key={item.name}
+                                    fill={PRIORITY_META[p]?.chartColor ?? "#38bdf8"}
+                                    className="cursor-pointer outline-none"
+                                  />
+                                );
+                              })}
+                            </Pie>
+                            <Tooltip contentStyle={TOOLTIP_STYLE} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5 text-[11px]">
+                        {analytics.by_priority.map((item) => {
+                          const p = (item.key as TaskPriority) || "medium";
+                          return (
+                            <button
+                              key={item.name}
+                              type="button"
+                              onClick={() => drillToQueue(() => setPriorityFilter(p))}
+                              className="flex w-full items-center justify-between gap-2 rounded px-1.5 py-0.5 hover:bg-surface-hover cursor-pointer"
+                            >
+                              <span className="flex items-center gap-1.5 text-secondary-foreground">
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ backgroundColor: PRIORITY_META[p]?.chartColor ?? "#38bdf8" }}
+                                />
+                                {item.name}
+                              </span>
+                              <span className="font-mono tabular-nums text-foreground">
+                                {item.value}{" "}
+                                <span className="text-muted-foreground">({item.percentage}%)</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ))}
+              ) : null}
             </div>
-          )}
+          ) : null}
+
+          {/* ================================================================= */}
+          {/* SUB-TAB 3: AI WORKFLOWS (Command Center + Legacy vs AI Playbooks) */}
+          {/* ================================================================= */}
+          {activeTab === "workflows" ? (
+            <div className="animate-enter space-y-6">
+              {/* Centered Calm AI Command Box */}
+              <div className="rounded-2xl border border-border-strong bg-surface p-5 sm:p-6">
+                <div className="mx-auto max-w-[760px] space-y-3 text-center">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-sky-400">
+                    <Sparkles className="h-3 w-3" />
+                    Prompt-First Enterprise Workflows · Human-in-the-Loop Safe
+                  </div>
+                  <h2 className="text-lg font-semibold tracking-tight text-foreground">
+                    Ask AI to analyze, route, hand off, or reply to any email task
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Every write action generates an editable Before → After Approval Card before touching the database.
+                  </p>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      dispatchAiPrompt(aiPrompt);
+                    }}
+                    className="relative pt-1"
+                  >
+                    <Sparkles className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-400" />
+                    <input
+                      type="text"
+                      value={aiPrompt}
+                      onChange={(e) => setAiPrompt(e.target.value)}
+                      placeholder="Try: 'Hand off TSK-1003 to Gokul on UI Dev Team' or 'Triage unassigned IssuesPC tasks'..."
+                      className="h-11 w-full rounded-xl border border-border-strong bg-background pr-28 pl-10 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!aiPrompt.trim()}
+                      className="absolute top-1/2 right-1.5 inline-flex h-8 -translate-y-1/2 items-center gap-1 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-40 cursor-pointer"
+                    >
+                      Run in Chat
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </form>
+
+                  {/* Quick Slash Command Cheat-Sheet */}
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 text-[11px]">
+                    <span className="font-mono text-[10px] text-muted-foreground">Slash commands:</span>
+                    {[
+                      { cmd: "/briefing", prompt: "Give me my executive daily task briefing with analytics and my open tasks." },
+                      { cmd: "/dashboard", prompt: "Show me the live Task Management overview dashboard with KPIs and charts." },
+                      { cmd: "/triage", prompt: "Run AI bulk triage on the unassigned email tasks and recommend assignees." },
+                      { cmd: "/overdue", prompt: "Show all overdue and SLA-breached tasks grouped by urgency." },
+                      { cmd: "/my-tasks", prompt: "Show my open tasks assigned to me with priority and SLA status." },
+                    ].map((s) => (
+                      <button
+                        key={s.cmd}
+                        type="button"
+                        onClick={() => dispatchAiPrompt(s.prompt)}
+                        className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-secondary-foreground transition-colors hover:border-border-strong hover:text-foreground cursor-pointer"
+                      >
+                        {s.cmd}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 6 Interactive "Legacy vs New AI" Workflow Playbooks */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      One-Click Enterprise Playbooks — See the Workflow Impact
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Each playbook compares the legacy production steps against the new AI-native workflow. Click any card to run it live.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                  {AI_PLAYBOOKS.map((pb) => {
+                    const Icon = pb.icon;
+                    return (
+                      <div
+                        key={pb.id}
+                        className="flex flex-col justify-between rounded-xl border border-border bg-surface p-4 transition-colors hover:border-border-strong"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-background">
+                              <Icon className={cn("h-3.5 w-3.5", pb.accent)} />
+                            </div>
+                            <h4 className="text-[13px] font-semibold text-foreground">{pb.title}</h4>
+                          </div>
+
+                          <p className="text-xs leading-relaxed text-secondary-foreground">
+                            {pb.description}
+                          </p>
+
+                          <div className="space-y-1 rounded-lg border border-border bg-background/70 p-2.5 text-[11px]">
+                            <p className="text-muted-foreground">{pb.legacy}</p>
+                            <p className="font-medium text-emerald-400">{pb.impact}</p>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => dispatchAiPrompt(pb.prompt)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground transition-opacity hover:opacity-90 cursor-pointer"
+                          >
+                            Try Live
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
